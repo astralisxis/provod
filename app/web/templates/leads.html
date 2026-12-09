@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip, pager %}
+{% block title %}Лиды · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Лиды</h1><p class="muted">{{ total }} шт. по фильтру</p></div>
+  <div class="actions">
+    <form method="post" action="/leads/delete-failed" onsubmit="return confirm('Удалить все лиды, до которых Telegram не дошёл? Это действие необратимо.')">
+      <button class="btn danger" {% if not counts.get('failed') %}disabled{% endif %}>Убрать недоступные ({{ counts.get('failed', 0) }})</button>
+    </form>
+    <a class="btn primary" href="/import">Импортировать</a>
+  </div>
+</div>
+
+<div class="filter-row">
+  <a class="filter {{ 'active' if status_filter == 'all' }}" href="/leads">Все</a>
+  <a class="filter {{ 'active' if status_filter == 'worked' }}" href="/leads?status=worked">Отработано ({{ counts.get('worked', 0) }})</a>
+  <a class="filter {{ 'active' if status_filter == 'new' }}" href="/leads?status=new">Новые ({{ counts.get('new', 0) }})</a>
+  <a class="filter {{ 'active' if status_filter == 'in_work' }}" href="/leads?status=in_work">В работе ({{ counts.get('in_work', 0) }})</a>
+  <a class="filter {{ 'active' if status_filter == 'replied' }}" href="/leads?status=replied">Ответили ({{ counts.get('replied', 0) }})</a>
+  <a class="filter {{ 'active' if status_filter == 'failed' }}" href="/leads?status=failed">Не дошло ({{ counts.get('failed', 0) }})</a>
+  <a class="filter {{ 'active' if status_filter == 'opted_out' }}" href="/leads?status=opted_out">Отказы ({{ counts.get('opted_out', 0) }})</a>
+</div>
+
+<form method="get" action="/leads" class="row-form compact">
+  <label>Поиск<input name="q" value="{{ q }}" placeholder="номер или имя"></label>
+  <input type="hidden" name="status" value="{{ status_filter }}">
+  <button class="btn ghost" type="submit">Найти</button>
+</form>
+
+<div class="cols">
+  <section class="card">
+    <div class="card-head"><h2>Как лид двигается по базе</h2></div>
+    <p class="section-note">
+      «Новый» — номер только что загружен. Первая отправка переводит его
+      в «В работе», ответ в чате — в «Ответили», ответ «стоп» — в «Отказы».
+      Если Telegram не нашёл адресата, лид помечается «Не дошло» и его
+      можно убрать одной кнопкой. Никакой сверки номеров: приложение
+      узнаёт о человеке только в момент отправки или переписки.
+    </p>
+    <a class="btn ghost" href="/import">Добавить номера</a>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Массовая отправка</h2></div>
+    <p class="section-note">
+      Отправка запускается вручную внутри рассылки: выберите шаг, аудиторию
+      и аккаунты. Паузы и дневные лимиты держит планировщик, остаток
+      очереди переносится на следующий день.
+    </p>
+    <a class="btn primary" href="/campaigns">Открыть рассылки</a>
+  </section>
+</div>
+
+<section class="card">
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Телефон</th><th>Имя</th><th>Статус</th><th>Источник</th><th>Добавлен</th><th></th></tr></thead>
+    <tbody>
+    {% for lead in leads %}
+      <tr>
+        <td class="mono">{{ lead.phone }}</td>
+        <td>{{ lead.name or '—' }}</td>
+        <td>{{ chip(lead.status) }}{% if lead.id in worked_ids %} <span class="chip chip-worked">отработано</span>{% endif %}</td>
+        <td class="muted small">{{ lead.source or '—' }}</td>
+        <td class="muted small">{{ lead.created_at|dt }}</td>
+        <td>
+          <form method="post" action="/leads/{{ lead.id }}/delete" onsubmit="return confirm('Удалить лида?')">
+            <button class="link danger">удалить</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6"><div class="empty">Лидов нет</div></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ pager('/leads?q=' ~ q ~ '&status=' ~ status_filter, page_number, pages) }}
+</section>
+{% endblock %}

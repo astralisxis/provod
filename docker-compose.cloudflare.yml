@@ -1,0 +1,18 @@
+# Добавляет Cloudflare Tunnel как контейнер — ничего не нужно запускать на хосте.
+#
+# 1. В Cloudflare Zero Trust: Networks → Tunnels → Create tunnel (тип «Cloudflared»).
+# 2. Public hostname: ваш домен → service: http://provod:8002
+# 3. Скопируйте токен туннеля в .env:  TUNNEL_TOKEN=eyJ...
+# 4. Запуск:
+#
+#    docker compose -f docker-compose.yml -f docker-compose.cloudflare.yml up -d --build
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - provod

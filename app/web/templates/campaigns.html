@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip %}
+{% block title %}Рассылки · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Рассылки</h1>
+    <p class="muted">Шаги и ручной запуск отправки на выбранную аудиторию</p>
+  </div>
+  <div class="actions">
+    {% if auto_refresh_seconds %}<span class="pill live">обновляется сама</span>{% endif %}
+    {% if autosend_enabled %}
+    <span class="pill on">Отправка разрешена</span>
+    <form method="post" action="/autosend/stop">
+      <input type="hidden" name="next" value="{{ path }}">
+      <button class="btn ghost sm" type="submit">Общий стоп</button>
+    </form>
+    {% else %}
+    <span class="pill off">Отправка остановлена</span>
+    <form method="post" action="/autosend/start">
+      <input type="hidden" name="next" value="{{ path }}">
+      <button class="btn primary sm" type="submit">Разрешить отправку</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Новая рассылка</h2><span class="muted small">шаги и аудитория настраиваются внутри</span></div>
+  <form method="post" action="/campaigns" class="row-form">
+    <label>Название<input name="name" placeholder="Например: заявки с сайта" required></label>
+    <button class="btn primary" type="submit">Создать</button>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Все рассылки</h2><span class="muted small">{{ campaigns|length }} шт.</span></div>
+  {% if campaigns %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>#</th><th>Рассылка</th><th>Статус</th><th>Шагов</th><th>Отправлено</th><th>В очереди</th><th></th></tr></thead>
+    <tbody>
+    {% for campaign in campaigns %}
+      <tr>
+        <td class="mono faint">{{ campaign.id }}</td>
+        <td><a href="/campaigns/{{ campaign.id }}">{{ campaign.name }}</a></td>
+        <td>{{ chip(campaign.status) }}</td>
+        <td class="mono">{{ steps_count.get(campaign.id, 0) }}</td>
+        <td class="mono">{{ sent_totals.get(campaign.id, 0) }}</td>
+        <td>{% if queue_counts.get(campaign.id, 0) %}<span class="pill on">{{ queue_counts.get(campaign.id, 0) }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+        <td class="actions-cell"><a class="btn ghost sm" href="/campaigns/{{ campaign.id }}">Открыть</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="empty">Рассылок пока нет. Создайте первую выше.</div>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Результат импорта · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><a class="back" href="/import">← Импорт</a><h1>Результат</h1></div>
+  <a class="btn primary" href="/leads">Перейти к лидам</a>
+</div>
+
+<div class="stats-grid">
+  <div class="stat"><span class="stat-label">Строк</span><span class="stat-value">{{ result.total }}</span></div>
+  <div class="stat"><span class="stat-label">Добавлено</span><span class="stat-value good">{{ result.added }}</span></div>
+  <div class="stat"><span class="stat-label">Дубликатов</span><span class="stat-value">{{ result.duplicates }}</span></div>
+  <div class="stat"><span class="stat-label">Некорректных</span><span class="stat-value bad">{{ result.invalid }}</span></div>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>{{ filename }}</h2><span class="muted">показаны первые {{ shown|length }} строк</span></div>
+  {% if shown %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Телефон в файле</th><th>Имя</th><th>Статус</th></tr></thead>
+    <tbody>
+    {% for row in shown %}
+      <tr>
+        <td class="mono">{{ row.phone_raw }}</td>
+        <td>{{ row.name or '—' }}</td>
+        <td>{% if row.error %}<span class="chip chip-failed">{{ row.error }}</span>{% else %}<span class="chip chip-connected">ок</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="empty">Файл не содержит строк</div>{% endif %}
+</section>
+{% endblock %}

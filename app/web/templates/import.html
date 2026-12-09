@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Импорт · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Добавить номера</h1>
+    <p class="muted">Вставьте список, загрузите Excel/CSV или обычный TXT</p>
+  </div>
+</div>
+
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>Вставить номера</h2><span class="muted small">быстрый способ без файла</span></div>
+  <form method="post" action="/import/manual" class="stack">
+    <label>Список номеров
+      <textarea name="numbers" rows="8" required placeholder="+79991234567
++79997654321, Мария
+89993332211; Алексей
++79994445566&#9;Ольга"></textarea>
+    </label>
+    <div class="grid-2">
+      <label>Источник (метка)
+        <input name="source" value="manual" placeholder="например: сайт-заявки">
+      </label>
+      <div class="section-note" style="align-self:end">
+        Один номер в строке или <code>номер, Имя</code>. Можно вставлять прямо из Excel.
+      </div>
+    </div>
+    <button class="btn primary" type="submit">Добавить номера</button>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Загрузить файл</h2><span class="muted small">CSV, XLSX или TXT</span></div>
+  <form method="post" action="/import" enctype="multipart/form-data" class="stack">
+    <div class="grid-2">
+      <label>Файл
+        <input type="file" name="file" accept=".csv,.xlsx,.xlsm,.txt" required>
+      </label>
+      <label>Источник (метка)
+        <input name="source" value="upload" placeholder="например: сайт-заявки">
+      </label>
+    </div>
+    <button class="btn primary" type="submit">Импортировать файл</button>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Как подготовить список</h2></div>
+  <ul class="hints">
+    <li><b>Вручную:</b> один номер в строке — этого достаточно. Имя добавляется после запятой: <code>+79991234567, Иван</code>.</li>
+    <li><b>Excel:</b> подойдёт <code>.xlsx</code> и <code>.xlsm</code>. Первый столбец — телефон, второй — имя. Старый <code>.xls</code> сохраните как <code>.xlsx</code> или CSV.</li>
+    <li><b>CSV/TXT:</b> разделители <code>,</code> <code>;</code> и табуляция; кодировки UTF-8 и Windows-1251.</li>
+    <li>Заголовки <code>phone</code>, <code>телефон</code>, <code>номер</code>, <code>name</code>, <code>имя</code> распознаются автоматически.</li>
+    <li>Номера приводятся к формату <code>+7XXXXXXXXXX</code>. Дубликаты и битые строки отбрасываются.</li>
+    <li>Максимум 5000 строк за один импорт.</li>
+  </ul>
+  <pre class="code">phone,name
++79991234567,Иван
++79997654321,Мария</pre>
+</section>
+{% endblock %}

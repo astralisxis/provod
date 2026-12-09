@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}ИИ-диалоги · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>ИИ-диалоги</h1>
+    <p class="muted">Покупатель-бот: читает сайт, торгуется и спрашивает про оплату</p>
+  </div>
+  <div class="actions">
+    <a class="btn ghost sm" href="/ai/test">🧪 Тестовый режим</a>
+    {% if ai_enabled %}
+    <span class="pill on">ИИ включён</span>
+    <form method="post" action="/ai/toggle">
+      <input type="hidden" name="value" value="0">
+      <button class="btn ghost sm" type="submit">Выключить</button>
+    </form>
+    {% else %}
+    <span class="pill off">ИИ выключен</span>
+    <form method="post" action="/ai/toggle">
+      <input type="hidden" name="value" value="1">
+      <button class="btn primary sm" type="submit">▶ Включить</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if not ai_key_ok %}
+<div class="flash err">AI_API_KEY не задан — ИИ не сможет отвечать. Добавьте ключ в <code>.env</code> и перезапустите приложение.</div>
+{% endif %}
+
+<section class="card" id="check" style="margin-bottom: 18px">
+  <div class="card-head">
+    <h2>Проверка ИИ</h2>
+    <form method="post" action="/ai/check">
+      <button class="btn primary sm" type="submit">🔌 Проверить ИИ</button>
+    </form>
+  </div>
+  {% if check %}
+    {% if check.ok %}
+    <div class="flash ok">✅ Модель ответила за {{ check.ms }} мс</div>
+    <div class="check-row"><span>Модель</span><span class="mono">{{ check.model }}</span></div>
+    <div class="check-row"><span>Ответ</span><span>{{ check.text }}</span></div>
+    {% else %}
+    <div class="flash err">❌ Модель не ответила</div>
+    <div class="check-row"><span>Модель</span><span class="mono">{{ check.model }}</span></div>
+    <div class="check-row"><span>Ошибка</span><span class="mono">{{ check.error }}</span></div>
+    {% endif %}
+    <p class="section-note">Последняя проверка: {{ check.at|dt('%d.%m %H:%M:%S') }}</p>
+  {% else %}
+    <p class="section-note">Кнопка отправляет короткий запрос выбранной модели и показывает, ответила ли она.</p>
+  {% endif %}
+</section>
+
+<div class="stats-grid">
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Всего диалогов</span></div>
+    <span class="stat-value">{{ ai.total }}</span>
+    <span class="stat-note">новых сегодня: {{ ai.new_today }}</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">В торге</span></div>
+    <span class="stat-value">{{ ai.negotiating }}</span>
+    <span class="stat-note">выбирают товар и цену</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">На оплате</span></div>
+    <span class="stat-value">{{ ai.payment }}</span>
+    <span class="stat-note">вопрос про крипту задан</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">У оператора</span></div>
+    <span class="stat-value">{{ ai.operator }}</span>
+    <span class="stat-note">взяты вручную</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Пропущено</span></div>
+    <span class="stat-value">{{ ai.skipped }}</span>
+    <span class="stat-note">не дали сайт</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Сообщений ИИ</span></div>
+    <span class="stat-value">{{ ai.messages }}</span>
+    <span class="stat-note">активны сегодня: {{ ai.active_today }}</span>
+  </div>
+</div>
+
+<div class="cols">
+  <section class="card">
+    <div class="card-head">
+      <h2>Активные диалоги</h2>
+      <span class="muted">{{ dialogs|length }}</span>
+    </div>
+    {% if dialogs %}
+    <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Лид</th><th>Стадия</th><th>Товар</th><th>ИИ</th><th>Последнее сообщение</th><th></th></tr></thead>
+      <tbody>
+      {% for dialog in dialogs %}
+        <tr>
+          <td>
+            <strong>{{ dialog.name }}</strong>
+            <div class="mono faint">{{ dialog.phone }}</div>
+          </td>
+          <td>
+            {{ stages.get(dialog.stage, dialog.stage) }}
+            {% if dialog.stage == 'operator' and not dialog.operator %}
+            <div class="faint">ждёт оператора</div>
+            {% endif %}
+          </td>
+          <td>{{ dialog.product or '—' }}</td>
+          <td>{{ dialog.ai_messages }}</td>
+          <td>
+            {% if dialog.last_message %}
+            <div class="faint">{{ dialog.last_role }}</div>
+            <div>{{ dialog.last_message[:140] }}{% if dialog.last_message|length > 140 %}…{% endif %}</div>
+            {% else %}
+            <span class="faint">—</span>
+            {% endif %}
+          </td>
+          <td class="actions-cell">
+            <div class="actions">
+              {% if dialog.stage == 'operator' %}
+              <form method="post" action="/ai/{{ dialog.lead_id }}/release">
+                <button class="btn ghost sm" type="submit">↩️ Вернуть ИИ</button>
+              </form>
+              {% endif %}
+              <span class="faint">{{ dialog.updated_at|dt('%d.%m %H:%M') }}</span>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <div class="empty">Активных диалогов пока нет. ИИ включается в работу, когда лид отвечает на рассылку.</div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Провайдер и сайты</h2></div>
+    <div class="stack">
+      <div class="check-row">
+        <span>Модель</span>
+        <span class="mono">{{ model }}</span>
+      </div>
+      <div class="check-row">
+        <span>API-ключ</span>
+        <span>{{ '✅ задан' if ai_key_ok else '❌ не задан' }}</span>
+      </div>
+      <div class="check-row">
+        <span>Сайт прочитан</span>
+        <span><strong>{{ ai.with_card }}</strong> из {{ ai.total }}</span>
+      </div>
+      <div class="check-row">
+        <span>Сайт не открылся</span>
+        <span><strong>{{ ai.failed_site }}</strong></span>
+      </div>
+      <p class="section-note">
+        Лид без сайта пропускается после {{ settings.ai_site_attempts }} попыток.
+        Если сайт закрыт Cloudflare или требует JS — диалог сразу уходит оператору.
+      </p>
+      <a class="btn ghost sm" href="/settings">Настройки ИИ и рассылки</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

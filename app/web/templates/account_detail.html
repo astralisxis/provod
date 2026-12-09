@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip %}
+{% block title %}Аккаунт #{{ account.id }} · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="back" href="/accounts">← Аккаунты</a>
+    <h1>#{{ account.id }} {{ account.label }}</h1>
+    <p class="muted small">Формат входа: {{ account.session_format or 'code' }}{% if account.imported_at %} · импорт {{ account.imported_at|dt('%d.%m.%Y %H:%M') }}{% endif %}</p>
+  </div>
+  <div id="acc-status-wrap">{{ chip(account.status) }}</div>
+</div>
+
+<div class="cols">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Вход в Telegram</h2><span id="status-text" class="muted">{{ labels.get(runtime.status, runtime.status) }}</span></div>
+
+      <p class="muted small">Код придёт в Telegram или SMS. Если включена двухфакторная защита, после кода понадобится пароль.</p>
+      <p id="acc-error" class="error-text">{{ runtime.error or account.last_error or '' }}</p>
+
+      {% if runtime.status == 'code' %}
+      <form method="post" action="/accounts/{{ account.id }}/code" class="stack">
+        <label>Код из Telegram
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" required>
+        </label>
+        <div class="actions"><button class="btn primary" type="submit">Подтвердить код</button></div>
+      </form>
+      {% elif runtime.status == 'password' %}
+      <form method="post" action="/accounts/{{ account.id }}/password" class="stack">
+        <label>Пароль двухфакторной защиты
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <div class="actions"><button class="btn primary" type="submit">Войти</button></div>
+      </form>
+      {% endif %}
+
+      <div class="actions">
+        <form method="post" action="/accounts/{{ account.id }}/request-code"><button class="btn primary">Получить код</button></form>
+        <form method="post" action="/accounts/{{ account.id }}/connect"><button class="btn ghost">Подключить сессию</button></form>
+        <form method="post" action="/accounts/{{ account.id }}/disconnect"><button class="btn ghost">Отключить</button></form>
+        <form method="post" action="/accounts/{{ account.id }}/logout" onsubmit="return confirm('Отвязать сессию Telegram? Потребуется новый вход по коду.')"><button class="btn ghost danger">Отвязать</button></form>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Поведение</h2><span class="muted">как выглядит аккаунт</span></div>
+      <form method="post" action="/accounts/{{ account.id }}/behavior" class="stack">
+        <div class="check-row">
+          <label><input type="checkbox" name="online" value="1" {{ 'checked' if account.online_enabled }}> Держать статус «в сети»</label>
+        </div>
+        <div class="check-row">
+          <label><input type="checkbox" name="read" value="1" {{ 'checked' if account.read_enabled }}> Отмечать входящие прочитанными</label>
+        </div>
+        <div class="actions"><button class="btn primary" type="submit">Сохранить поведение</button></div>
+        <p class="muted small">Прочитка ставится с человеческой паузой {{ settings.tg_read_delay_min }}–{{ settings.tg_read_delay_max }} с. Онлайн подтверждается каждые {{ settings.tg_presence_interval }} с.</p>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Автоочистка</h2><span class="muted">необратимо</span></div>
+      <p class="muted small">Удаляет выбранное из аккаунта. Сервисный чат Telegram не трогаем, чтобы не потерять коды входа.</p>
+      <form method="post" action="/accounts/{{ account.id }}/cleanup" class="stack">
+        <div class="cleanup-grid">
+          {% for key, label in cleanup_labels.items() %}
+          <label class="check-card">
+            <input type="checkbox" name="flags" value="{{ key }}" {{ 'checked' if key in cleanup_flags }}>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="actions">
+          <button class="btn danger" type="submit" onclick="return confirm('Удалить выбранные данные? Действие необратимо.')">Запустить очистку</button>
+          {% if cleanup_running %}<button class="btn ghost" type="submit" formaction="/accounts/{{ account.id }}/cleanup-stop">Остановить</button>{% endif %}
+        </div>
+      </form>
+      <div id="cleanup-box" class="cleanup-box" data-account="{{ account.id }}">
+        {% set report = cleanup_report %}
+        <div class="cleanup-head">
+          <span>Статус очистки:</span>
+          <strong id="cleanup-status">{{ labels.get(account.cleanup_status or 'none', account.cleanup_status or 'Не запускалась') }}</strong>
+        </div>
+        {% if report.get('steps') %}
+        <ul class="cleanup-report" id="cleanup-steps">
+          {% for name, step in report.get('steps', {}).items() %}
+          <li class="{{ 'ok' if step.get('ok') else 'bad' }}">
+            <span class="mono">{{ name }}</span>
+            {% if step.get('ok') %}<span>{{ step.get('count', 0) }}</span>{% else %}<span>{{ step.get('error', 'ошибка') }}</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if report.get('error') %}<p class="error-text">{{ report.get('error') }}</p>{% endif %}
+      </div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Пак-личность</h2><a class="btn ghost sm" href="/profiles">Все паки</a></div>
+      {% if pack %}
+      <div class="pack-preview">
+        {% if pack.profile_photos %}
+        <img class="pack-avatar" src="/media/profiles/{{ pack.profile_photos[0].filename }}" alt="">
+        {% else %}<div class="pack-avatar placeholder">?</div>{% endif %}
+        <div class="pack-preview-body">
+          <a class="cell-title" href="/profiles/{{ pack.id }}">{{ pack.title }}</a>
+          <div class="muted small">{{ pack.first_name or '' }} {{ pack.last_name or '' }}{% if pack.username %} · @{{ pack.username }}{% endif %}</div>
+          {% if pack.ai_score is not none %}
+          <div class="score-line"><span class="score {{ 'good' if pack.ai_score >= 70 else 'mid' if pack.ai_score >= 45 else 'bad' }}">{{ pack.ai_score }}</span> гармония</div>
+          {% endif %}
+        </div>
+      </div>
+      <form method="post" action="/profiles/{{ pack.id }}/apply" class="stack" onsubmit="return confirm('Применить пак к аккаунту? Данные профиля и фото будут заменены.')">
+        <input type="hidden" name="account_id" value="{{ account.id }}">
+        <div class="check-row"><label><input type="checkbox" name="post_story" value="1"> Опубликовать историю с подписью</label></div>
+        <button class="btn primary" type="submit">Применить пак заново</button>
+      </form>
+      {% else %}
+      <div class="empty">Пак не привязан. <a href="/profiles">Создайте пак</a> и примените его к аккаунту.</div>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Настройки</h2></div>
+      <form method="post" action="/accounts/{{ account.id }}/credentials" class="stack">
+        <label>Телефон<input name="phone" value="{{ account.phone or '' }}" placeholder="+79991234567"></label>
+        <label>api_id<input name="api_id" value="{{ account.api_id or '' }}" inputmode="numeric" placeholder="1234567"></label>
+        <label>api_hash<input name="api_hash" value="{{ account.api_hash or '' }}" placeholder="0123456789abcdef0123456789abcdef"></label>
+        <label>Лимит в день<input name="daily_limit" type="number" value="{{ account.daily_limit }}" min="1" max="500"></label>
+        <div class="actions"><button class="btn primary" type="submit">Сохранить</button></div>
+      </form>
+
+      <dl class="kv">
+        <dt>Telegram</dt><dd class="mono">{{ ('@' ~ runtime.me_username) if runtime.me_username else (runtime.me_phone or account.phone or '—') }}</dd>
+        <dt>Статус в БД</dt><dd>{{ chip(account.status) }}</dd>
+        <dt>Рассылок</dt><dd>{{ campaigns_count }}</dd>
+        <dt>Создан</dt><dd>{{ account.created_at|dt('%d.%m.%Y %H:%M') }}</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Заменить сессию</h2><span class="muted">.session / tdata</span></div>
+      <form method="post" action="/accounts/{{ account.id }}/session-upload" enctype="multipart/form-data" class="stack" onsubmit="return confirm('Текущая сессия будет заменена. Продолжить?')">
+        <label>Файл
+          <input type="file" name="file" accept=".session,.zip" required>
+        </label>
+        <label>Формат
+          <select name="mode">
+            <option value="session">Telethon .session</option>
+            <option value="tdata">TData zip</option>
+          </select>
+        </label>
+        <label>Пароль TData (если есть)<input name="passcode" type="password" placeholder="passcode"></label>
+        <button class="btn primary" type="submit">Загрузить и подключить</button>
+        {% if not tdata_ready %}<p class="muted small">{{ tdata_error }}</p>{% endif %}
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Прокси</h2></div>
+      <form method="post" action="/accounts/{{ account.id }}/proxy" class="stack">
+        <label>Прокси для Telegram
+          <input name="proxy_url" value="{{ account.proxy_url or '' }}" placeholder="socks5://user:pass@host:1080">
+        </label>
+        <div class="actions">
+          <button class="btn primary" type="submit">Сохранить прокси</button>
+          <button class="btn ghost" type="submit" formaction="/accounts/{{ account.id }}/proxy-check">Проверить</button>
+        </div>
+        <p class="muted small">Поддерживаются socks5://, socks5h://, http:// и https://. Лучше отдельный прокси на каждый аккаунт.</p>
+      </form>
+    </section>
+
+    <section class="card danger-zone-card">
+      <form method="post" action="/accounts/{{ account.id }}/delete" onsubmit="return confirm('Удалить аккаунт и его сессию?')">
+        <button class="btn danger full">Удалить аккаунт</button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<script>
+(function () {
+  const accountId = {{ account.id }};
+  const statusText = document.getElementById('status-text');
+  const errorText = document.getElementById('acc-error');
+  const STATUS_LABELS = {
+    connected: 'Подключён', connecting: 'Подключается', code: 'Введите код',
+    password: 'Введите пароль', disconnected: 'Отключён', error: 'Ошибка'
+  };
+  let timer = null;
+  let initial = '{{ runtime.status }}';
+
+  async function poll() {
+    try {
+      const res = await fetch('/api/accounts/' + accountId + '/status', { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.status) statusText.textContent = STATUS_LABELS[data.status] || data.status;
+      errorText.textContent = data.error || '';
+      if (data.status !== initial && data.status !== 'connecting') {
+        if (timer) clearInterval(timer);
+        window.location.reload();
+      }
+    } catch (e) { /* ignore */ }
+  }
+  timer = setInterval(poll, 3000);
+
+  const cleanupBox = document.getElementById('cleanup-box');
+  if (cleanupBox) {
+    let lastStatus = '{{ account.cleanup_status or "" }}';
+    async function pollCleanup() {
+      try {
+        const res = await fetch('/api/accounts/' + accountId + '/cleanup', { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status && data.status !== lastStatus) {
+          window.location.reload();
+        }
+      } catch (e) { /* ignore */ }
+    }
+    if (lastStatus === 'running') setInterval(pollCleanup, 4000);
+  }
+})();
+</script>
+{% endblock %}

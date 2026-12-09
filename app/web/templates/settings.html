@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Настройки · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Настройки</h1>
+    <p class="muted">Параметры рассылки, уведомлений и планировщика</p>
+  </div>
+</div>
+
+<form method="post" action="/settings" class="stack">
+  <div class="cols">
+    <section class="card">
+      <div class="card-head"><h2>Отправка</h2><span class="muted small">по умолчанию для новых рассылок</span></div>
+
+      <div class="stack">
+        <div class="grid-2">
+          <label>Лимит в день
+            <input name="default_daily_limit" type="number" min="1" max="1000" value="{{ values.default_daily_limit }}">
+          </label>
+          <label>Пауза от, сек
+            <input name="default_jitter_min" type="number" min="0" max="3600" value="{{ values.default_jitter_min }}">
+          </label>
+        </div>
+        <label>Пауза до, сек
+          <input name="default_jitter_max" type="number" min="0" max="3600" value="{{ values.default_jitter_max }}">
+        </label>
+        <p class="section-note">Это значения по умолчанию для новых рассылок. Часовой пояс: {{ timezone }}. Отправка начинается сразу после запуска шага и идёт с паузами между сообщениями.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Поведение</h2><span class="muted small">ответы и уведомления</span></div>
+
+      <div class="stack">
+        <div class="check-row">
+          <input type="checkbox" id="autosend_enabled" name="autosend_enabled" value="1" {% if values.autosend_enabled == '1' %}checked{% endif %}>
+          <label for="autosend_enabled">Отправка разрешена (общий стоп для всех рассылок)</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="notify_each_send" name="notify_each_send" value="1" {% if values.notify_each_send == '1' %}checked{% endif %}>
+          <label for="notify_each_send">Уведомлять в Telegram о каждом отправленном сообщении</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="autopause_on_reply" name="autopause_on_reply" value="1" {% if values.autopause_on_reply == '1' %}checked{% endif %}>
+          <label for="autopause_on_reply">Останавливать рассылку для лида после его ответа</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="digest_enabled" name="digest_enabled" value="1" {% if values.digest_enabled == '1' %}checked{% endif %}>
+          <label for="digest_enabled">Присылать ежедневный дайджест</label>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="ai_enabled" name="ai_enabled" value="1" {% if values.ai_enabled == '1' %}checked{% endif %}>
+          <label for="ai_enabled">ИИ ведёт диалоги с лидами (нужен AI_API_KEY)</label>
+        </div>
+        <div class="grid-2">
+          <label>Время дайджеста
+            <input name="digest_time" value="{{ values.digest_time }}" pattern="[0-2][0-9]:[0-5][0-9]" placeholder="21:00">
+          </label>
+          <p class="section-note" style="align-self:end;margin:0">Формат ЧЧ:ММ, пояс {{ timezone }}</p>
+        </div>
+        <label>Стоп-слова (через запятую)
+          <input name="stop_words" value="{{ values.stop_words }}" placeholder="стоп, отпишите, не пишите">
+        </label>
+        <p class="section-note">Если лид пишет стоп-слово, он помечается как «Отказ» и больше не получает сообщений.</p>
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="card-head"><h2>Источник лидов</h2><span class="muted small">только импорт</span></div>
+    <p class="section-note">
+      Поиск по интернету и автоматическая сверка номеров отключены в этой
+      сборке. База пополняется только вашими списками: вставка из буфера,
+      CSV, XLSX и TXT на странице «Импорт». Дубликаты и битые строки
+      отбрасываются, номера приводятся к формату +7XXXXXXXXXX.
+    </p>
+    <a class="btn ghost" href="/import">Открыть импорт</a>
+  </section>
+
+  <div class="actions">
+    <button class="btn primary" type="submit">Сохранить настройки</button>
+    <a class="btn ghost" href="/settings">Сбросить изменения</a>
+  </div>
+</form>
+{% endblock %}

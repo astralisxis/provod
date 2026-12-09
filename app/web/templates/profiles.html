@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Паки-личности · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Паки-личности</h1>
+    <p class="muted">Один человек — один пак: фото профиля, отдельные фото для историй, имя, описание и подпись. ИИ помогает собрать и проверить профиль.</p>
+  </div>
+  <a class="btn primary" href="#create-pack">+ Пак</a>
+</div>
+
+<section class="card" id="create-pack">
+  <div class="card-head"><h2>Новый пак</h2><span class="muted">до {{ photo_limit }} фото каждого типа</span></div>
+  <form method="post" action="/profiles" enctype="multipart/form-data" class="stack">
+    <div class="grid-2">
+      <label>Название пака (внутреннее)<input name="title" placeholder="Анна, 24"></label>
+      <label>Username<input name="username" placeholder="можно оставить пустым — сгенерирует ИИ"></label>
+    </div>
+    <div class="grid-2">
+      <label>Имя<input name="first_name" placeholder="Можно оставить пустым — придумает ИИ"></label>
+      <label>Фамилия<input name="last_name" placeholder="Можно оставить пустым — придумает ИИ"></label>
+    </div>
+    <label>Язык профиля для ИИ
+      <select name="language">
+        {% for code, label in languages.items() %}
+        <option value="{{ code }}" {{ 'selected' if code == 'en' }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Описание профиля (bio)
+      <textarea name="bio" rows="2" placeholder="Коротко о человеке — или оставьте пустым для генерации"></textarea>
+    </label>
+    <label>Подпись к истории
+      <input name="story_caption" placeholder="Можно сгенерировать ИИ">
+    </label>
+    <label>Фотографии профиля (несколько файлов)
+      <input type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple>
+    </label>
+    <label>Фотографии для историй (отдельный набор)
+      <input type="file" name="story_photos" accept="image/jpeg,image/png,image/webp" multiple>
+    </label>
+    <div class="actions">
+      <button class="btn primary" type="submit">Создать пак</button>
+      <span class="muted small">После создания откройте пак и нажмите «Заполнить с ИИ» и «Проверить гармонию».</span>
+    </div>
+  </form>
+</section>
+
+{% if packs %}
+<div class="pack-grid">
+  {% for pack in packs %}
+  <a class="pack-card" href="/profiles/{{ pack.id }}">
+    <div class="pack-cover">
+      {% if pack.profile_photos %}
+      <img src="/media/profiles/{{ pack.profile_photos[0].filename }}" alt="" loading="lazy">
+      {% else %}<div class="pack-cover-empty">Нет фото профиля</div>{% endif %}
+      {% if pack.ai_score is not none %}
+      <span class="score-badge {{ 'good' if pack.ai_score >= 70 else 'mid' if pack.ai_score >= 45 else 'bad' }}">{{ pack.ai_score }}</span>
+      {% endif %}
+    </div>
+    <div class="pack-body">
+      <div class="cell-title">{{ pack.title }}</div>
+      <div class="muted small">{{ pack.first_name or '' }} {{ pack.last_name or '' }}{% if pack.username %} · @{{ pack.username }}{% endif %}</div>
+      <div class="pack-meta">
+        <span class="pill sm">{{ pack.profile_photos|length }} фото</span>
+        {% if pack.story_photos %}<span class="pill sm">{{ pack.story_photos|length }} историй</span>{% endif %}
+        {% if pack.account_id %}<span class="pill sm on">аккаунт #{{ pack.account_id }}</span>{% else %}<span class="pill sm">свободен</span>{% endif %}
+      </div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty">Паков пока нет. Создайте первый — ИИ сгенерирует username, описание и подпись к истории.</div>
+{% endif %}
+{% endblock %}

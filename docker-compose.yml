@@ -1,0 +1,21 @@
+# Provod — запуск в Docker.
+# Панель слушает только 127.0.0.1; наружу её отдаёт Cloudflare Tunnel.
+#
+#   docker compose up -d --build
+#
+# Данные (SQLite + сессии Telegram) лежат в ./data — этот каталог нужно бэкапить.
+
+services:
+  provod:
+    build: .
+    image: provod:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8002
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8002:8002"

@@ -1,0 +1,19 @@
+[Unit]
+Description=Provod — панель автоматической обработки лидов
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=provod
+Group=provod
+WorkingDirectory=/opt/provod
+EnvironmentFile=/opt/provod/.env
+ExecStart=/opt/provod/.venv/bin/python run.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Вход · Провод{% endblock %}
+{% block content %}
+<div class="auth-card">
+  <div class="auth-brand">
+    <span class="brand-mark">П</span>
+    <div class="brand-text">
+      <strong>Провод</strong>
+      <small>desk · telegram</small>
+    </div>
+  </div>
+  <h1>Вход в панель</h1>
+  <p class="auth-sub">Один вход для касаний, рассылок и переписки.</p>
+  {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+  <form method="post" action="/login" class="stack">
+    <label>Пароль
+      <input type="password" name="password" autofocus required autocomplete="current-password">
+    </label>
+    <button class="btn primary" type="submit">Войти</button>
+  </form>
+  <div class="auth-foot">Доступ только для администратора</div>
+</div>
+{% endblock %}

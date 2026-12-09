@@ -1,0 +1,19 @@
+# Конфигурация Cloudflare Tunnel для Provod.
+# Замените UUID и имя домена на свои.
+#
+#   cloudflared tunnel login
+#   cloudflared tunnel create provod
+#   cloudflared tunnel route dns provod leads.example.com
+#   cloudflared tunnel run --config /etc/cloudflared/config.yml provod
+
+tunnel: provod
+credentials-file: /etc/cloudflared/provod.json
+
+ingress:
+  - hostname: leads.example.com
+    service: http://127.0.0.1:8002
+    originRequest:
+      connectTimeout: 30s
+      # Панель работает по HTTP на localhost, TLS терминирует Cloudflare.
+      noTLSVerify: false
+  - service: http_status:404

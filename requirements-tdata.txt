@@ -1,0 +1,17 @@
+# Опциональные зависимости для импорта TData (Telegram Desktop).
+#
+#   pip install -r requirements-tdata.txt
+#
+# Запускайте из корня проекта: путь ./vendor/tgcrypto-compat относительный.
+#
+# opentele — чтение tdata и конвертация в Telethon-сессию (MIT).
+# PyQt5 — opentele использует только QtCore для QDataStream/QByteArray.
+# cryptg — быстрый AES-IGE.
+# ./vendor/tgcrypto-compat — локальный пакет tgcrypto поверх cryptg.
+#   Нужен, потому что opentele зависит от tgcrypto, а у того нет колёс под
+#   свежие версии Python: pip пытался бы собирать C через gcc. Этот пакет
+#   удовлетворяет зависимость, и сборка не нужна.
+PyQt5>=5.15,<6.0
+cryptg>=0.4
+./vendor/tgcrypto-compat
+opentele>=1.15,<2.0

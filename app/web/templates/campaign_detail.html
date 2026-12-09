@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip %}
+{% block title %}{{ campaign.name }} · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="back" href="/campaigns">← Рассылки</a>
+    <h1>#{{ campaign.id }} {{ campaign.name }}</h1>
+  </div>
+  <div class="actions">
+    {{ chip(campaign.status) }}
+    {% if auto_refresh_seconds %}<span class="pill live">обновляется само</span>{% endif %}
+    {% if queue_count %}
+    <form method="post" action="/campaigns/{{ campaign.id }}/queue/stop" onsubmit="return confirm('Остановить очередь? Уже отправленные сообщения останутся.')">
+      <button class="btn ghost sm">Остановить очередь</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/campaigns/{{ campaign.id }}/delete" onsubmit="return confirm('Удалить рассылку со всей историей?')"><button class="btn danger sm">Удалить</button></form>
+  </div>
+</div>
+
+{% if not autosend_enabled %}
+<div class="flash err">
+  Отправка остановлена общим стопом — очередь не двигается.
+  <form method="post" action="/autosend/start" style="display:inline">
+    <input type="hidden" name="next" value="{{ path }}">
+    <button class="link" type="submit" style="color:inherit;font-weight:600">Разрешить отправку</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="cols">
+  <section class="card">
+    <div class="card-head"><h2>Настройки</h2></div>
+    <form method="post" action="/campaigns/{{ campaign.id }}/update" class="stack">
+      <label>Название<input name="name" value="{{ campaign.name }}" required></label>
+      <div class="grid-2">
+        <label>Лимит в день<input name="daily_limit" type="number" value="{{ campaign.daily_limit }}" min="1" max="1000"></label>
+        <label>Пауза между сообщениями, сек
+          <div class="grid-2 tight">
+            <input name="jitter_min" type="number" value="{{ campaign.jitter_min }}" min="0" placeholder="от">
+            <input name="jitter_max" type="number" value="{{ campaign.jitter_max }}" min="0" placeholder="до">
+          </div>
+        </label>
+      </div>
+      <p class="section-note">Пауза задаёт случайный интервал между сообщениями одного аккаунта. Окна по времени больше нет — отправка идёт сразу после запуска шага.</p>
+      <button class="btn primary" type="submit">Сохранить</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Статистика</h2></div>
+    <dl class="kv">
+      <dt>Отправлено всего</dt><dd>{{ total_sent }}</dd>
+      <dt>Ошибок</dt><dd>{{ total_failed }}</dd>
+      <dt>Сейчас в очереди</dt><dd>{{ queue_count }}</dd>
+      {% for status, count in status_counts.items() %}
+      <dt>{{ labels.get(status, status) }}</dt><dd>{{ count }}</dd>
+      {% endfor %}
+    </dl>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Запуск шага</h2><span class="muted">нажмите «Отправить» и выберите аудиторию</span></div>
+  {% if steps %}
+  <div class="steps">
+    {% for step in steps %}
+    {% set tpl = templates_by_id.get(step.template_id) %}
+    <div class="step">
+      <div class="step-num">Шаг {{ step.position }}</div>
+      <div class="step-body">
+        <div class="step-template">{{ tpl.name if tpl else 'шаблон удалён' }}</div>
+        <div class="step-meta muted small">
+          отправлено: {{ sent_by_step.get(step.position, 0) }}{% if failed_by_step.get(step.position) %} · ошибок: {{ failed_by_step.get(step.position) }}{% endif %}
+          {% if mix_ids.get(step.id, [])|length > 1 %} · микс из {{ mix_ids.get(step.id, [])|length }} шаблонов{% endif %}
+        </div>
+      </div>
+      <a class="btn primary sm" href="/campaigns/{{ campaign.id }}/send?step={{ step.position }}">Отправить</a>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<div class="empty">Шагов пока нет. Добавьте шаблон ниже.</div>{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Шаги и шаблоны</h2></div>
+  {% if steps %}
+  <div class="steps">
+    {% for step in steps %}
+    <div class="step">
+      <div class="step-num">Шаг {{ step.position }}</div>
+      <form method="post" action="/steps/{{ step.id }}/update" class="row-form compact grow">
+        <label>Шаблоны
+          <select name="template_ids" multiple size="4">
+            {% for item in templates_list %}
+            <option value="{{ item.id }}" {{ 'selected' if item.id in mix_ids.get(step.id, []) }}>{{ item.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button class="btn ghost sm" type="submit">Сохранить</button>
+      </form>
+      <form method="post" action="/steps/{{ step.id }}/delete" onsubmit="return confirm('Удалить шаг?')">
+        <button class="btn danger sm">Удалить</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<div class="empty">Шагов пока нет.</div>{% endif %}
+
+  <form method="post" action="/campaigns/{{ campaign.id }}/steps" class="row-form compact add-step">
+    <label>Шаблоны для шага
+      <select name="template_ids" multiple size="4" required>
+        {% for item in templates_list %}
+        <option value="{{ item.id }}">{{ item.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn primary sm" type="submit">Добавить шаг</button>
+  </form>
+  <p class="muted small">Можно выбрать несколько шаблонов: при отправке они будут чередоваться случайно. Ctrl/Cmd — выбрать несколько.</p>
+  {% if not templates_list %}<p class="muted small">Сначала создайте <a href="/templates">шаблон сообщения</a>.</p>{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Последние отправки</h2></div>
+  {% if messages %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Лид</th><th>Шаг</th><th>Текст</th><th>Статус</th><th>Время</th></tr></thead>
+    <tbody>
+    {% for message in messages %}
+      {% set lead = message_leads.get(message.lead_id) %}
+      <tr>
+        <td class="mono">{{ lead.phone if lead else '—' }}</td>
+        <td>{{ message.step_position or '—' }}</td>
+        <td class="body-cell">{{ message.body[:120] }}{% if message.body|length > 120 %}…{% endif %}</td>
+        <td>{% if message.status == 'sent' %}<span class="chip chip-connected">отправлено</span>{% else %}<span class="chip chip-failed">{{ message.error[:60] if message.error else 'ошибка' }}</span>{% endif %}</td>
+        <td class="muted small">{{ (message.sent_at or message.created_at)|dt }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="empty">Отправок ещё не было</div>{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Последние зачисления</h2><span class="muted">последние 50</span></div>
+  {% if enrollments %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Лид</th><th>Статус</th><th>Шаг</th><th>Следующая отправка</th><th>Причина остановки</th></tr></thead>
+    <tbody>
+    {% for enrollment in enrollments %}
+      {% set lead = leads_map.get(enrollment.lead_id) %}
+      <tr>
+        <td class="mono">{{ lead.phone if lead else '—' }}</td>
+        <td>{{ chip(enrollment.status) }}</td>
+        <td>{{ enrollment.current_step }}</td>
+        <td class="muted small">{{ enrollment.next_run_at|dt or '—' }}</td>
+        <td class="muted small">{{ enrollment.stopped_reason or '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="empty">Очередь ещё не запускалась</div>{% endif %}
+</section>
+{% endblock %}

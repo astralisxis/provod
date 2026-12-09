@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}{{ pack.title }} · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="back" href="/profiles">← Паки</a>
+    <h1>{{ pack.title }}</h1>
+    <p class="muted small">Создан {{ pack.created_at|dt('%d.%m.%Y %H:%M') }}{% if pack.applied_at %} · применён {{ pack.applied_at|dt('%d.%m.%Y %H:%M') }}{% endif %}</p>
+  </div>
+  {% if pack.ai_score is not none %}
+  <div class="score-ring {{ 'good' if pack.ai_score >= 70 else 'mid' if pack.ai_score >= 45 else 'bad' }}">
+    <strong>{{ pack.ai_score }}</strong><small>гармония</small>
+  </div>
+  {% endif %}
+</div>
+
+<div class="cols">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Фото профиля</h2><span class="muted">{{ pack.profile_photos|length }} / {{ photo_limit }}</span></div>
+      {% if pack.profile_photos %}
+      <div class="photo-grid">
+        {% for photo in pack.profile_photos %}
+        <div class="photo-tile {{ 'is-main' if photo.is_main }}">
+          <img src="/media/profiles/{{ photo.filename }}" alt="" loading="lazy">
+          <div class="photo-actions">
+            {% if not photo.is_main %}
+            <form method="post" action="/profiles/{{ pack.id }}/photos/{{ photo.id }}/main"><button class="mini-btn" title="Сделать главным">★</button></form>
+            {% else %}<span class="mini-btn main">★</span>{% endif %}
+            <form method="post" action="/profiles/{{ pack.id }}/photos/{{ photo.id }}/delete" onsubmit="return confirm('Удалить фото?')"><button class="mini-btn danger" title="Удалить">✕</button></form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<div class="empty">Фото профиля пока нет</div>{% endif %}
+      <form method="post" action="/profiles/{{ pack.id }}/photos" enctype="multipart/form-data" class="row-form add-photo">
+        <input type="hidden" name="kind" value="profile">
+        <label class="grow">Добавить фото профиля<input type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple></label>
+        <button class="btn primary" type="submit">Загрузить</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Фото для историй</h2><span class="muted">{{ pack.story_photos|length }} / {{ photo_limit }}</span></div>
+      <p class="muted small">Отдельный набор. При публикации истории берётся главное фото (★), иначе первое. Если набора нет — используется последнее фото профиля.</p>
+      {% if pack.story_photos %}
+      <div class="photo-grid">
+        {% for photo in pack.story_photos %}
+        <div class="photo-tile {{ 'is-main' if photo.is_main }}">
+          <img src="/media/profiles/{{ photo.filename }}" alt="" loading="lazy">
+          <div class="photo-actions">
+            {% if not photo.is_main %}
+            <form method="post" action="/profiles/{{ pack.id }}/photos/{{ photo.id }}/main"><button class="mini-btn" title="Сделать главным для истории">★</button></form>
+            {% else %}<span class="mini-btn main">★</span>{% endif %}
+            <form method="post" action="/profiles/{{ pack.id }}/photos/{{ photo.id }}/delete" onsubmit="return confirm('Удалить фото?')"><button class="mini-btn danger" title="Удалить">✕</button></form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<div class="empty">Фото для историй пока нет</div>{% endif %}
+      <form method="post" action="/profiles/{{ pack.id }}/photos" enctype="multipart/form-data" class="row-form add-photo">
+        <input type="hidden" name="kind" value="story">
+        <label class="grow">Добавить фото для историй<input type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple></label>
+        <button class="btn primary" type="submit">Загрузить</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Данные профиля</h2></div>
+      <form method="post" action="/profiles/{{ pack.id }}/update" class="stack">
+        <label>Название пака<input name="title" value="{{ pack.title }}"></label>
+        <div class="grid-2">
+          <label>Имя<input name="first_name" value="{{ pack.first_name or '' }}"></label>
+          <label>Фамилия<input name="last_name" value="{{ pack.last_name or '' }}"></label>
+        </div>
+        <label>Язык профиля для ИИ
+          <select name="language">
+            {% for code, label in languages.items() %}
+            <option value="{{ code }}" {{ 'selected' if (pack.language or 'en') == code }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Username<input name="username" value="{{ pack.username or '' }}"></label>
+        <label>Описание профиля<textarea name="bio" rows="3">{{ pack.bio or '' }}</textarea></label>
+        <label>Подпись к истории<textarea name="story_caption" rows="2">{{ pack.story_caption or '' }}</textarea></label>
+        <div class="actions"><button class="btn primary" type="submit">Сохранить данные</button></div>
+      </form>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card ai-card">
+      <div class="card-head"><h2>ИИ-проверка</h2><span class="muted">вручную</span></div>
+      <p class="muted small">ИИ оценит, сочетаются ли фото между собой и с именем/описанием. Профиль не применяется автоматически — решение за вами. Имя и фамилию ИИ придумает, если оставить их пустыми, и проверит предложенный username на занятость через подключённый аккаунт.</p>
+      <div class="actions">
+        <form method="post" action="/profiles/{{ pack.id }}/ai-generate"><button class="btn primary" type="submit">Заполнить с ИИ</button></form>
+        <form method="post" action="/profiles/{{ pack.id }}/ai-check"><button class="btn ghost" type="submit">Проверить гармонию</button></form>
+      </div>
+      {% if pack.ai_checked_at %}
+      <div class="ai-result">
+        <div class="ai-verdict">
+          <span class="score {{ 'good' if pack.ai_score >= 70 else 'mid' if pack.ai_score >= 45 else 'bad' }}">{{ pack.ai_score }}</span>
+          <div>
+            <strong>{{ pack.ai_verdict or '' }}</strong>
+            <div class="muted tiny">проверено {{ pack.ai_checked_at|dt('%d.%m.%Y %H:%M') }}</div>
+          </div>
+        </div>
+        {% if pack.ai_issues %}<div class="ai-issues"><span class="muted">Замечания:</span> {{ pack.ai_issues }}</div>{% endif %}
+      </div>
+      {% else %}<div class="empty small">Оценки пока нет</div>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Применить к аккаунту</h2></div>
+      {% if pack.profile_photos %}
+      <form method="post" action="/profiles/{{ pack.id }}/apply" class="stack" onsubmit="return confirm('Применить пак? Имя, описание, username и фото аккаунта будут заменены.')">
+        <label>Аккаунт
+          <select name="account_id" required>
+            {% for account in accounts %}
+            <option value="{{ account.id }}" {{ 'selected' if pack.account_id == account.id }}>
+              #{{ account.id }} · {{ account.label }}{% if account.phone %} · {{ account.phone }}{% endif %} · {{ labels.get(account.status, account.status) }}
+            </option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="check-row"><label><input type="checkbox" name="post_story" value="1" checked> Опубликовать историю с подписью</label></div>
+        <button class="btn primary" type="submit" {% if not accounts %}disabled{% endif %}>Применить пак</button>
+        <p class="muted small">
+          Будут загружены фото профиля, обновлены имя, описание и username.
+          {% if pack.story_photos %}История возьмёт фото из набора «Фото для историй».
+          {% else %}Отдельных фото для историй нет — история возьмёт последнее фото профиля.{% endif %}
+          Ошибки по username/истории покажутся в отчёте.
+        </p>
+      </form>
+      {% if linked %}
+      <div class="linked-note">Привязан к <a class="link-ish" href="/accounts/{{ linked.id }}">#{{ linked.id }} {{ linked.label }}</a></div>
+      {% endif %}
+      {% else %}
+      <div class="empty">Сначала добавьте фото профиля — без них применить пак нельзя.</div>
+      {% endif %}
+    </section>
+
+    <section class="card danger-zone-card">
+      <form method="post" action="/profiles/{{ pack.id }}/delete" onsubmit="return confirm('Удалить пак и его фото? Данные аккаунта в Telegram не изменятся.')">
+        <button class="btn danger full">Удалить пак</button>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

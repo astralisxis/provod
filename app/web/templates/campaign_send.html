@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip %}
+{% block title %}Запуск шага {{ step.position }} · {{ campaign.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="back" href="/campaigns/{{ campaign.id }}">← {{ campaign.name }}</a>
+    <h1>Запуск шага {{ step.position }}</h1>
+    <p class="muted">Выберите аудиторию и аккаунты — отправка начнётся сразу</p>
+  </div>
+</div>
+
+<div class="cols">
+  <section class="card">
+    <div class="card-head"><h2>Что отправим</h2></div>
+    <div class="step-template">{{ template.name if template else 'шаблон удалён' }}</div>
+    <div class="message-preview">{{ template.body if template else 'У шага нет шаблона' }}</div>
+    {% if mix_count and mix_count > 1 %}
+    <p class="section-note">В этом шаге {{ mix_count }} шаблонов — каждому лиду уйдёт случайно выбранный текст.</p>
+    {% endif %}
+    <p class="section-note">Подстановки <span class="mono">{{ '{{name}}' }}</span> и <span class="mono">{{ '{{phone}}' }}</span> заменятся данными лида.</p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Сейчас</h2></div>
+    <dl class="kv">
+      <dt>Лимит рассылки/день</dt><dd>{{ campaign.daily_limit }}</dd>
+      <dt>Можно отправить сегодня</dt><dd>{{ capacity }}</dd>
+      <dt>Пауза между сообщениями</dt><dd>{{ campaign.jitter_min }}–{{ campaign.jitter_max }} сек</dd>
+    </dl>
+    <p class="section-note">Если лиды не помещаются в дневные лимиты, остаток очереди уйдёт на следующий день автоматически.</p>
+  </section>
+</div>
+
+<form method="post" action="/campaigns/{{ campaign.id }}/send" class="stack">
+  <input type="hidden" name="step" value="{{ step.position }}">
+
+  <section class="card">
+    <div class="card-head"><h2>Кому отправлять</h2></div>
+    <div class="audience-list">
+      <label class="audience-option">
+        <input type="radio" name="audience" value="all" checked>
+        <span class="audience-body">
+          <span class="audience-title">Все лиды, кроме отказов</span>
+          <span class="audience-note">Основная выборка · {{ audience_counts.get('all', 0) }} чел.</span>
+        </span>
+      </label>
+      <label class="audience-option">
+        <input type="radio" name="audience" value="new">
+        <span class="audience-body">
+          <span class="audience-title">Ещё не получали эту рассылку</span>
+          <span class="audience-note">Только новые для рассылки · {{ audience_counts.get('new', 0) }} чел.</span>
+        </span>
+      </label>
+      <label class="audience-option">
+        <input type="radio" name="audience" value="replied">
+        <span class="audience-body">
+          <span class="audience-title">Уже ответившие</span>
+          <span class="audience-note">Догоняющий шаг по активным · {{ audience_counts.get('replied', 0) }} чел.</span>
+        </span>
+      </label>
+      {% if step.position > 1 %}
+      <label class="audience-option">
+        <input type="radio" name="audience" value="prev">
+        <span class="audience-body">
+          <span class="audience-title">Получали предыдущий шаг</span>
+          <span class="audience-note">Шаг {{ step.position - 1 }} · {{ audience_counts.get('prev', 0) }} чел.</span>
+        </span>
+      </label>
+      {% endif %}
+    </div>
+
+    <div class="check-row">
+      <input type="checkbox" id="skip_replied" name="skip_replied" value="1" checked>
+      <label for="skip_replied">Не отправлять тем, кто уже ответил</label>
+    </div>
+    <div class="check-row">
+      <input type="checkbox" id="skip_received" name="skip_received" value="1" checked>
+      <label for="skip_received">Не отправлять тем, кто уже получил этот шаг</label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Через какие аккаунты</h2>
+      <span class="muted">нагрузка сегодня / лимит</span>
+    </div>
+    {% if account_items %}
+    <div class="account-picker">
+      {% for account in account_items %}
+      <label class="account-option {{ 'disabled' if not account.connected }}">
+        <input type="checkbox" name="account_ids" value="{{ account.id }}" {{ 'checked' if account.connected }} {{ 'disabled' if not account.connected }}>
+        <span class="account-body">
+          <span class="account-title">#{{ account.id }} {{ account.label }}</span>
+          <span class="account-note">
+            {% if account.connected %}<span class="pill on sm">подключён</span>{% else %}<span class="pill off sm">{{ labels.get(account.status, account.status) }}</span>{% endif %}
+            {{ account.sent_today }} / {{ account.daily_limit }} · свободно {{ account.free }}
+          </span>
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+    <p class="section-note">Сообщения распределятся по выбранным аккаунтам поровну с учётом свободных дневных лимитов.</p>
+    {% else %}
+    <div class="empty">Нет Telegram-аккаунтов. <a href="/accounts">Добавьте аккаунт</a> и подключите его.</div>
+    {% endif %}
+  </section>
+
+  <div class="actions">
+    <button class="btn primary lg" type="submit" {{ 'disabled' if not account_items }}>Отправить шаг {{ step.position }}</button>
+    <a class="btn ghost" href="/campaigns/{{ campaign.id }}">Отмена</a>
+  </div>
+</form>
+{% endblock %}

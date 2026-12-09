@@ -1,0 +1,17 @@
+{% macro chip(value, text=None) -%}
+<span class="chip chip-{{ value }}">{{ text or labels.get(value, value) }}</span>
+{%- endmacro %}
+
+{% macro empty(text) -%}
+<div class="empty">{{ text }}</div>
+{%- endmacro %}
+
+{% macro pager(base, page_number, pages) -%}
+{% if pages > 1 %}
+<div class="pager">
+  {% if page_number > 1 %}<a class="btn ghost" href="{{ base }}{{ '&' if '?' in base else '?' }}page_number={{ page_number - 1 }}">← Назад</a>{% endif %}
+  <span class="muted small mono">{{ page_number }} / {{ pages }}</span>
+  {% if page_number < pages %}<a class="btn ghost" href="{{ base }}{{ '&' if '?' in base else '?' }}page_number={{ page_number + 1 }}">Вперёд →</a>{% endif %}
+</div>
+{% endif %}
+{%- endmacro %}

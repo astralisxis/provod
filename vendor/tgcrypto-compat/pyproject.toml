@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tgcrypto"
+version = "1.0.5"
+description = "tgcrypto compatibility shim backed by cryptg (no gcc needed)"
+requires-python = ">=3.8"
+dependencies = ["cryptg>=0.4"]
+
+[tool.setuptools]
+packages = ["tgcrypto"]

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}Провод{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-auto-refresh="{{ auto_refresh_seconds|default('') }}">
+{% set authed = request.session.get('auth') %}
+{% set section = 'accounts' if path.startswith('/accounts') else
+                  'profiles' if path.startswith('/profiles') else
+                  'leads' if path.startswith('/leads') else
+                  'campaigns' if path.startswith('/campaigns') else
+                  'groups' if path.startswith('/group-campaigns') else
+                  'parser' if path.startswith('/parser') else
+                  'templates' if path.startswith('/templates') else
+                  'replies' if path.startswith('/replies') else
+                  'ai' if path.startswith('/ai') else
+                  'import' if path.startswith('/import') else
+                  'settings' if path.startswith('/settings') else 'dashboard' %}
+{% if authed %}
+<div class="nav-backdrop" id="nav-backdrop"></div>
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/">
+      <span class="brand-mark">П</span>
+      <span class="brand-text">
+        <strong>Провод</strong>
+        <small>desk · telegram</small>
+      </span>
+    </a>
+
+    <div class="nav-group">
+      <span class="nav-label">Работа</span>
+      <nav class="side-nav">
+        <a href="/" class="{{ 'active' if section == 'dashboard' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          Обзор
+        </a>
+        <a href="/leads" class="{{ 'active' if section == 'leads' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.1 2.8-5 5.5-5s4.9 1.9 5.5 5"/><path d="M16 8.5h5M16 12h5M16 15.5h3.5"/></svg>
+          Лиды
+        </a>
+        <a href="/import" class="{{ 'active' if section == 'import' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 16.5v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          Импорт
+        </a>
+      </nav>
+    </div>
+
+    <div class="nav-group">
+      <span class="nav-label">Канал</span>
+      <nav class="side-nav">
+        <a href="/accounts" class="{{ 'active' if section == 'accounts' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+          Аккаунты
+        </a>
+        <a href="/profiles" class="{{ 'active' if section == 'profiles' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c.7-3.5 3.4-5.5 7-5.5s6.3 2 7 5.5"/><path d="M18.5 4.5v4M16.5 6.5h4"/></svg>
+          Паки
+        </a>
+        <a href="/campaigns" class="{{ 'active' if section == 'campaigns' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5v5a1 1 0 0 0 1 1h3l5.5 4.5V3.5L8 8H5a1 1 0 0 0-1 1.5Z"/><path d="M17.5 8.5a5 5 0 0 1 0 7"/><path d="M20 6a8.5 8.5 0 0 1 0 12"/></svg>
+          Рассылки
+        </a>
+        <a href="/templates" class="{{ 'active' if section == 'templates' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h9l5 5v12H5Z"/><path d="M14 3.5v5h5"/><path d="M8.5 13h7M8.5 16.5h5"/></svg>
+          Шаблоны
+        </a>
+        <a href="/replies" class="{{ 'active' if section == 'replies' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5a8 8 0 0 1-8 8H4l2.2-3.3a8 8 0 1 1 14.3-4.7Z"/></svg>
+          Ответы
+        </a>
+        <a href="/parser" class="{{ 'active' if section == 'parser' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/><path d="M8.5 11h5M11 8.5v5"/></svg>
+          Парсер чатов
+        </a>
+        <a href="/group-campaigns" class="{{ 'active' if section == 'groups' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="3"/><circle cx="17" cy="10" r="2.2"/><path d="M3 19c.5-3 2.6-4.6 6-4.6s5.5 1.6 6 4.6"/><path d="M15.5 19c.3-1.9 1.3-3 2.9-3s2.3 1.1 2.6 3"/></svg>
+          Автосендер
+        </a>
+      </nav>
+    </div>
+
+    <div class="nav-group">
+      <span class="nav-label">Служба</span>
+      <nav class="side-nav">
+        <a href="/ai" class="{{ 'active' if section == 'ai' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6.5" width="16" height="12" rx="3"/><path d="M12 3v3.5"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><path d="M9 15.5h6"/></svg>
+          ИИ-диалоги
+        </a>
+        <a href="/settings" class="{{ 'active' if section == 'settings' }}">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.7 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+          Настройки
+        </a>
+      </nav>
+    </div>
+
+    <div class="sidebar-foot">
+      <div class="status-line"><span class="pulse"></span> Система работает</div>
+      <div class="status-line faint">{{ settings.timezone }} · 24/7</div>
+      <form method="post" action="/logout"><button class="link" type="submit">Выйти из панели</button></form>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topline">
+      <button class="menu-btn" id="menu-btn" type="button" aria-label="Меню">☰</button>
+      <span class="topline-title">
+        {% if section == 'dashboard' %}Обзор
+        {% elif section == 'accounts' %}Аккаунты
+        {% elif section == 'profiles' %}Паки-личности
+        {% elif section == 'leads' %}Лиды
+        {% elif section == 'campaigns' %}Рассылки
+        {% elif section == 'templates' %}Шаблоны
+        {% elif section == 'replies' %}Ответы
+        {% elif section == 'parser' %}Парсер чатов
+        {% elif section == 'groups' %}Автосендер по группам
+        {% elif section == 'ai' %}ИИ-диалоги
+        {% elif section == 'import' %}Импорт
+        {% elif section == 'settings' %}Настройки
+        {% endif %}
+      </span>
+      <div class="topline-right">
+        <a class="btn ghost sm" href="/import">Импорт</a>
+        <a class="btn primary sm" href="/campaigns">+ Рассылка</a>
+      </div>
+    </header>
+
+    <main class="wrap">
+{% else %}
+<main class="auth-wrap">
+{% endif %}
+      {% set ok = request.query_params.get('ok') %}
+      {% set err = request.query_params.get('err') %}
+      {% if ok %}<div class="flash ok">{{ ok }}</div>{% endif %}
+      {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+<script>
+(function () {
+  const seconds = parseInt(document.body.dataset.autoRefresh || '0', 10);
+  if (!seconds || seconds < 3) return;
+  let last = Date.now();
+  function maybeReload() {
+    if (document.hidden) return;
+    const active = document.activeElement;
+    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(active.tagName) !== -1) return;
+    last = Date.now();
+    window.location.reload();
+  }
+  setInterval(maybeReload, seconds * 1000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && Date.now() - last > seconds * 1000) {
+      last = Date.now();
+      window.location.reload();
+    }
+  });
+})();
+</script>
+{% if authed %}
+  </div>
+</div>
+<script>
+(function () {
+  const btn = document.getElementById('menu-btn');
+  const backdrop = document.getElementById('nav-backdrop');
+  function close() { document.body.classList.remove('nav-open'); }
+  if (btn) btn.addEventListener('click', function () {
+    document.body.classList.toggle('nav-open');
+  });
+  if (backdrop) backdrop.addEventListener('click', close);
+  document.querySelectorAll('.side-nav a').forEach(function (a) {
+    a.addEventListener('click', close);
+  });
+})();
+</script>
+{% endif %}
+</body>
+</html>

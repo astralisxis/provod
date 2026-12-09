@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip %}
+{% block title %}Аккаунты · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Аккаунты Telegram</h1>
+    <p class="muted">Вход по коду, импорт готовых сессий и TData, автоочистка и поведение.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn ghost" href="/profiles">Паки-личности</a>
+    <a class="btn primary" href="#add-account">+ Аккаунт</a>
+  </div>
+</div>
+
+<div class="split-2">
+  <section class="card" id="import-sessions">
+    <div class="card-head">
+      <h2>Массовый импорт .session</h2>
+      <span class="muted">Telethon</span>
+    </div>
+    <p class="muted small">Загрузите один или несколько файлов Telethon. Номер и username подтянутся после подключения.</p>
+    <form method="post" action="/accounts/import-sessions" enctype="multipart/form-data" class="stack">
+      <label>Файлы сессий
+        <input type="file" name="files" accept=".session" multiple required>
+      </label>
+      <div class="grid-2">
+        <label>api_id (необязательно)<input name="api_id" inputmode="numeric" placeholder="из .env"></label>
+        <label>api_hash (необязательно)<input name="api_hash" placeholder="из .env"></label>
+      </div>
+      <div class="grid-2">
+        <label>Прокси для всех<input name="proxy_url" placeholder="socks5://user:pass@host:1080"></label>
+        <label>Лимит в день<input name="daily_limit" type="number" value="40" min="1" max="500"></label>
+      </div>
+      <div class="check-row">
+        <label><input type="checkbox" name="online" value="1" checked> Держать «в сети»</label>
+        <label><input type="checkbox" name="read" value="1" checked> Читать входящие</label>
+      </div>
+      <button class="btn primary" type="submit">Импортировать сессии</button>
+      <p class="muted small">До {{ max_files }} файлов и {{ max_mb }} МБ за раз. Файл должен быть создан Telethon и не иметь пароля.</p>
+    </form>
+  </section>
+
+  <section class="card" id="import-tdata">
+    <div class="card-head">
+      <h2>Импорт TData</h2>
+      <span class="muted">Telegram Desktop</span>
+    </div>
+    <p class="muted small">Загрузите zip с папкой <code>tdata</code> (внутри должен быть <code>key_data</code>). Конвертация идёт в Telethon-сессию.</p>
+    {% if not tdata_ready %}
+    <div class="flash err small">{{ tdata_error }}</div>
+    {% endif %}
+    <form method="post" action="/accounts/import-tdata" enctype="multipart/form-data" class="stack">
+      <label>Архив с tdata
+        <input type="file" name="file" accept=".zip" required>
+      </label>
+      <div class="grid-2">
+        <label>Локальный пароль (если есть)<input name="passcode" type="password" placeholder="passcode"></label>
+        <label>Прокси<input name="proxy_url" placeholder="socks5://user:pass@host:1080"></label>
+      </div>
+      <div class="grid-2">
+        <label>api_id (необязательно)<input name="api_id" inputmode="numeric" placeholder="2040 по умолчанию"></label>
+        <label>api_hash (необязательно)<input name="api_hash" placeholder="из tdata"></label>
+      </div>
+      <div class="check-row">
+        <label><input type="checkbox" name="online" value="1" checked> Держать «в сети»</label>
+        <label><input type="checkbox" name="read" value="1" checked> Читать входящие</label>
+      </div>
+      <button class="btn primary" type="submit" {% if not tdata_ready %}disabled{% endif %}>Импортировать TData</button>
+      <p class="muted small">Используется official API Telegram Desktop из самой tdata — сессия останется рабочей.</p>
+    </form>
+  </section>
+</div>
+
+<section class="card" id="add-account">
+  <details>
+    <summary class="card-head summary-toggle"><h2>Добавить аккаунт вручную</h2><span class="muted">вход по коду</span></summary>
+    <form method="post" action="/accounts" class="row-form">
+      <label>Название<input name="label" placeholder="Основной номер" required></label>
+      <label>Телефон<input name="phone" placeholder="+79991234567"></label>
+      <label>api_id<input name="api_id" inputmode="numeric" placeholder="1234567"></label>
+      <label>api_hash<input name="api_hash" placeholder="0123456789abcdef0123456789abcdef"></label>
+      <label>Прокси<input name="proxy_url" placeholder="socks5://user:pass@host:1080"></label>
+      <label>Лимит в день<input name="daily_limit" type="number" value="40" min="1" max="500"></label>
+      <button class="btn primary" type="submit">Добавить</button>
+    </form>
+    <p class="muted small">api_id и api_hash выдаёт <a href="https://my.telegram.org" target="_blank" rel="noopener">my.telegram.org</a>. Можно указать позже в карточке.</p>
+  </details>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Список</h2><span class="muted">{{ accounts|length }} шт.</span></div>
+  {% if accounts %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>#</th><th>Название</th><th>Статус</th><th>Телефон</th><th>Поведение</th><th>Пак</th><th>Очистка</th><th>Лимит</th><th></th></tr></thead>
+    <tbody>
+    {% for account in accounts %}
+      <tr>
+        <td class="mono">{{ account.id }}</td>
+        <td>
+          <div class="cell-title">{{ account.label }}</div>
+          <div class="muted tiny">{{ account.session_format or 'code' }}{% if account.proxy_url %} · прокси{% endif %}</div>
+        </td>
+        <td>{{ chip(account.status) }}</td>
+        <td class="mono">{{ account.phone or '—' }}</td>
+        <td>
+          <div class="inline-pills">
+            <span class="pill sm {{ 'on' if account.online_enabled else 'off' }}">онлайн</span>
+            <span class="pill sm {{ 'on' if account.read_enabled else 'off' }}">прочитка</span>
+          </div>
+        </td>
+        <td>
+          {% set pack = packs.get(account.profile_pack_id) if account.profile_pack_id else None %}
+          {% if pack %}<a class="link-ish" href="/profiles/{{ pack.id }}">{{ pack.title }}</a>{% else %}<span class="faint">—</span>{% endif %}
+        </td>
+        <td>
+          {% if account.cleanup_status %}
+          {% set cstatus = account.cleanup_status %}
+          {% set cclass = 'connected' if cstatus == 'done' else 'running' if cstatus == 'running' else 'partial' if cstatus == 'partial' else 'paused' if cstatus == 'error' else 'cancelled' %}
+          <span class="chip chip-{{ cclass }}">{{ labels.get(cstatus, cstatus) }}</span>
+          {% else %}<span class="faint">—</span>{% endif %}
+        </td>
+        <td>{{ account.daily_limit }}</td>
+        <td><a class="btn ghost sm" href="/accounts/{{ account.id }}">Открыть</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="empty">Аккаунтов пока нет. Импортируйте сессии или добавьте аккаунт вручную.</div>{% endif %}
+</section>
+{% endblock %}

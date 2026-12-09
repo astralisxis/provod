@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip, pager %}
+{% block title %}Парсер · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Парсер чатов</h1>
+    <p class="muted">Поиск тематических групп по ключам, оценка ИИ и отбор</p>
+  </div>
+  <div class="head-actions">
+    {% if state.running %}
+    <span class="pill live">{{ state.message or 'работает' }}</span>
+    <form method="post" action="/parser/stop">
+      <button class="btn ghost sm" type="submit">Остановить</button>
+    </form>
+    {% else %}
+    <span class="pill"> {{ 'простаивает' }} </span>
+    {% endif %}
+    {% if not ai_ready %}<span class="pill off">ИИ не настроен</span>{% endif %}
+  </div>
+</div>
+
+<div class="stats-grid">
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Всего найдено</span></div>
+    <span class="stat-value">{{ counts.get('all', 0) }}</span>
+    <span class="stat-note">за всё время</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Ожидают</span></div>
+    <span class="stat-value">{{ counts.get('pending', 0) }}</span>
+    <span class="stat-note">прошли порог ИИ</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Одобрены</span></div>
+    <span class="stat-value">{{ counts.get('approved', 0) }}</span>
+    <span class="stat-note">готовы к рассылке</span>
+  </div>
+  <div class="stat accent">
+    <div class="stat-top"><span class="stat-label">Отклонены</span></div>
+    <span class="stat-value">{{ counts.get('rejected', 0) }}</span>
+    <span class="stat-note">низкий балл или канал</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Отправлено</span></div>
+    <span class="stat-value">{{ counts.get('sent', 0) }}</span>
+    <span class="stat-note">уже получили сообщение</span>
+  </div>
+</div>
+
+<div class="cols">
+  <section class="card">
+    <div class="card-head"><h2>Новое задание</h2><span class="muted small">ключи через запятую</span></div>
+    <form method="post" action="/parser/jobs" class="stack">
+      <div class="grid-2">
+        <label>Название<input name="title" placeholder="Например: крипто-обменники" ></label>
+        <label>Аккаунт-парсер
+          <select name="account_id">
+            <option value="">— выберите —</option>
+            {% for account in accounts %}
+            <option value="{{ account.id }}">#{{ account.id }} {{ account.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <label>Ключевые слова
+        <textarea name="keywords" rows="2" placeholder="крипта, обменник, арбитраж" required></textarea>
+      </label>
+      <div class="grid-2">
+        <label>Минус-слова
+          <input name="negatives" placeholder="скам, спам, вакансии">
+        </label>
+        <label>Максимум переформулировок ИИ
+          <input name="max_rewrites" type="number" min="0" max="10" value="3">
+        </label>
+      </div>
+      <div class="grid-3">
+        <label>Нужно чатов
+          <input name="target_chats" type="number" min="1" max="200" value="30">
+        </label>
+        <label>Порог ИИ
+          <input name="min_score" type="number" min="0" max="100" value="45">
+        </label>
+        <label>Глубина поиска
+          <input name="search_limit" type="number" min="5" max="100" value="40">
+        </label>
+      </div>
+      <label>Сколько сообщений читать на чат
+        <input name="sample_size" type="number" min="5" max="200" value="60">
+      </label>
+      <button class="btn primary" type="submit">Создать задание</button>
+      <p class="section-note">Если по ключу ничего не нашлось, ИИ предложит близкую формулировку и поиск повторится. Аккаунт-парсер только читает и вступает — сообщения он не отправляет.</p>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Задания</h2><span class="muted small">{{ jobs|length }} шт.</span></div>
+    {% if jobs %}
+    <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>#</th><th>Задание</th><th>Статус</th><th>Чатов</th><th></th></tr></thead>
+      <tbody>
+      {% for item in jobs %}
+        <tr>
+          <td class="mono faint">{{ item.id }}</td>
+          <td><a href="/parser?job_id={{ item.id }}">{{ item.title or item.keywords[:40] }}</a></td>
+          <td>{{ chip(item.status) }}</td>
+          <td class="mono">{{ item.saved_total }}</td>
+          <td class="actions-cell">
+            <form method="post" action="/parser/jobs/{{ item.id }}/run" style="display:inline">
+              <button class="link" {% if state.running %}disabled{% endif %}>запустить</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<div class="empty">Заданий ещё нет</div>{% endif %}
+  </section>
+</div>
+
+{% if job %}
+<section class="card" id="parser-progress" data-running="{{ '1' if state.running else '0' }}">
+  <div class="card-head">
+    <h2>Ход прогона</h2>
+    <span class="muted small"><span id="progress-phase">{{ state.phase or 'простаивает' }}</span> · <span id="progress-elapsed">{{ state.elapsed }}</span> с</span>
+  </div>
+  <p class="section-note" style="margin-top:0" id="progress-message">
+    {% if state.running %}{{ state.message or 'работает' }}{% else %}Парсер не запущен. Нажмите «запустить» у задания слева.{% endif %}
+  </p>
+  <div class="stats-grid" style="margin-bottom:0">
+    <div class="stat">
+      <div class="stat-top"><span class="stat-label">Проверено чатов</span></div>
+      <span class="stat-value" id="progress-found">{{ state.found }}</span>
+    </div>
+    <div class="stat">
+      <div class="stat-top"><span class="stat-label">Отобрано</span></div>
+      <span class="stat-value" id="progress-saved">{{ state.saved }}</span>
+    </div>
+    <div class="stat">
+      <div class="stat-top"><span class="stat-label">Запросов</span></div>
+      <span class="stat-value" id="progress-queries">{{ state.queries|length }}</span>
+    </div>
+  </div>
+  <div class="chips" style="margin-top:12px" id="progress-query-chips">
+    {% for query in state.queries %}
+    <span class="lang-badge">{{ query }}</span>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if job %}
+<section class="card">
+  <div class="card-head">
+    <h2>#{{ job.id }} {{ job.title }}</h2>
+    <span class="muted small">{{ status_label(job.status) }}{% if job.last_error %} · {{ job.last_error }}{% endif %}</span>
+  </div>
+  <dl class="kv">
+    <dt>Ключи</dt><dd class="mono">{{ job.keywords }}</dd>
+    {% if job.negatives %}<dt>Минус-слова</dt><dd class="mono">{{ job.negatives }}</dd>{% endif %}
+    <dt>Найдено</dt><dd>{{ job.found_total }} · сохранено {{ job.saved_total }}</dd>
+  </dl>
+  {% if rewrites %}
+  <p class="section-label">Переформулировки ИИ</p>
+  <div class="chips">
+    {% for item in rewrites %}
+    <span class="lang-badge">{{ item.from }} → {{ item.to }}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Найденные чаты</h2>
+    <span class="muted small">{{ total }} в выборке · языки: {% for lang, count in languages.items() %}{{ lang }} {{ count }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+  </div>
+
+  <div class="filter-row">
+    {% set base = '/parser?job_id=' ~ job.id %}
+    <a class="filter {{ 'active' if status_filter == 'all' }}" href="{{ base }}">Все</a>
+    <a class="filter {{ 'active' if status_filter == 'pending' }}" href="{{ base }}&status=pending">Ожидают ({{ counts.get('pending', 0) }})</a>
+    <a class="filter {{ 'active' if status_filter == 'approved' }}" href="{{ base }}&status=approved">Одобрены ({{ counts.get('approved', 0) }})</a>
+    <a class="filter {{ 'active' if status_filter == 'rejected' }}" href="{{ base }}&status=rejected">Отклонены ({{ counts.get('rejected', 0) }})</a>
+    <a class="filter {{ 'active' if status_filter == 'sent' }}" href="{{ base }}&status=sent">Отправлено ({{ counts.get('sent', 0) }})</a>
+  </div>
+
+  <form method="post" action="/parser/chats/mark">
+    <input type="hidden" name="back" value="/parser?job_id={{ job.id }}&status={{ status_filter }}">
+    <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th></th><th>Чат</th><th>Язык</th><th>Тема</th><th>Балл</th><th>Участники</th><th>Статус</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for chat in chats %}
+        <tr>
+          <td><input type="checkbox" name="chat_ids" value="{{ chat.id }}"></td>
+          <td>
+            <div class="chat-title">
+              <strong>{% if chat.username %}<a href="https://t.me/{{ chat.username }}" target="_blank" rel="noopener">{{ chat.title }}</a>{% else %}{{ chat.title }}{% endif %}</strong>
+              <small>{{ chat.kind }}{% if chat.username %} · @{{ chat.username }}{% endif %}{% if not chat.can_write %} · только чтение{% endif %}</small>
+            </div>
+          </td>
+          <td><span class="lang-badge {{ 'high' if chat.score >= 70 else 'mid' if chat.score >= 45 else 'low' }}">{{ chat.lang or '—' }}</span></td>
+          <td class="muted small">{{ chat.topic or '—' }}</td>
+          <td>
+            <div class="score-bar">
+              <span class="track"><span class="fill" style="width: {{ chat.score }}%"></span></span>
+              <span class="num">{{ chat.score }}</span>
+            </div>
+          </td>
+          <td class="mono faint">{{ chat.members }}</td>
+          <td>{{ chip(chat.status) }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="8"><div class="empty">Чатов пока нет — запустите задание</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+
+    {% if chats %}
+    <div class="actions" style="margin-top:14px">
+      <button class="btn primary sm" type="submit" name="status" value="approved">Одобрить выбранные</button>
+      <button class="btn ghost sm" type="submit" name="status" value="rejected">Отклонить</button>
+      <button class="btn ghost sm" type="submit" name="status" value="pending">Вернуть в ожидание</button>
+      <button class="btn danger sm" type="submit" formaction="/parser/chats/delete" formnovalidate>Удалить выбранные</button>
+    </div>
+    {% endif %}
+  </form>
+
+  {% if chats %}
+  <form method="post" action="/parser/chats/join" class="row-form compact" style="margin-top:14px">
+    <input type="hidden" name="back" value="/parser?job_id={{ job.id }}&status={{ status_filter }}">
+    <label>Вступить выбранными чатами с аккаунта
+      <select name="account_id">
+        <option value="">— аккаунт —</option>
+        {% for account in accounts %}
+        <option value="{{ account.id }}">#{{ account.id }} {{ account.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn ghost sm" type="submit">Вступить</button>
+    <span class="section-note" style="margin:0">Отметьте чаты галочками выше — вступление идёт только по ним.</span>
+  </form>
+  {% endif %}
+
+  {{ pager('/parser?job_id=' ~ job.id ~ '&status=' ~ status_filter, page_number, pages) }}
+</section>
+{% endif %}
+
+{% if state.running %}
+<script>
+(function () {
+  const box = document.getElementById('parser-progress');
+  if (!box) return;
+  const phaseEl = document.getElementById('progress-phase');
+  const messageEl = document.getElementById('progress-message');
+  const foundEl = document.getElementById('progress-found');
+  const savedEl = document.getElementById('progress-saved');
+  const queriesEl = document.getElementById('progress-queries');
+  const elapsedEl = document.getElementById('progress-elapsed');
+  const chipsEl = document.getElementById('progress-query-chips');
+  const timer = setInterval(async () => {
+    try {
+      const res = await fetch('/api/parser/status', {cache: 'no-store'});
+      const data = await res.json();
+      if (phaseEl) phaseEl.textContent = data.phase || 'работает';
+      if (elapsedEl) elapsedEl.textContent = data.elapsed;
+      if (messageEl) {
+        const idle = data.idle > 0 ? ' · ' + data.idle + ' с без шага' : '';
+        messageEl.textContent = (data.message || 'работает') + idle;
+      }
+      if (foundEl) foundEl.textContent = data.found;
+      if (savedEl) savedEl.textContent = data.saved;
+      if (queriesEl) queriesEl.textContent = (data.queries || []).length;
+      if (chipsEl) {
+        chipsEl.innerHTML = '';
+        (data.queries || []).forEach(function (query) {
+          const chip = document.createElement('span');
+          chip.className = 'lang-badge';
+          chip.textContent = query;
+          chipsEl.appendChild(chip);
+        });
+      }
+      if (!data.running) {
+        clearInterval(timer);
+        window.location.reload();
+      }
+    } catch (e) { /* сеть мигнула — попробуем на следующем тике */ }
+  }, 2500);
+})();
+</script>
+{% endif %}
+{% endblock %}

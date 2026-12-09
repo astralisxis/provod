@@ -1,0 +1,6 @@
+Metadata-Version: 2.4
+Name: tgcrypto
+Version: 1.0.5
+Summary: tgcrypto compatibility shim backed by cryptg (no gcc needed)
+Requires-Python: >=3.8
+Requires-Dist: cryptg>=0.4

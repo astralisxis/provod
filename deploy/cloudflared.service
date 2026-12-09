@@ -1,0 +1,14 @@
+[Unit]
+Description=Cloudflare Tunnel for Provod
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/cloudflared tunnel --config /etc/cloudflared/config.yml run provod
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% from "_macros.html" import chip %}
+{% block title %}Автосендер · Провод{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Автосендер по группам</h1>
+    <p class="muted">Шаблон по отобранным чатам, интервал и язык под каждый чат</p>
+  </div>
+  <div class="head-actions">
+    {% if state.running %}
+    <span class="pill live">{{ state.message or 'отправляет' }}</span>
+    {% endif %}
+    {% if campaign %}
+      {% if campaign.status == 'active' %}
+      <span class="pill on">Работает</span>
+      <form method="post" action="/group-campaigns/{{ campaign.id }}/status">
+        <input type="hidden" name="value" value="paused">
+        <button class="btn ghost sm" type="submit">Пауза</button>
+      </form>
+      {% else %}
+      <span class="pill"> {{ labels.get(campaign.status, campaign.status) }} </span>
+      <form method="post" action="/group-campaigns/{{ campaign.id }}/status">
+        <input type="hidden" name="value" value="active">
+        <button class="btn primary sm" type="submit">Запустить</button>
+      </form>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<div class="stats-grid">
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Одобрено чатов</span></div>
+    <span class="stat-value">{{ counts.get('approved', 0) }}</span>
+    <span class="stat-note">доступно для отправки</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">В очереди</span></div>
+    <span class="stat-value">{{ pending_count }}</span>
+    <span class="stat-note">подходят под фильтры</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Отправлено сегодня</span></div>
+    <span class="stat-value">{{ sent_today }}{% if campaign %}<small>/{{ campaign.daily_limit }}</small>{% endif %}</span>
+    <span class="stat-note">с учётом дневного лимита</span>
+  </div>
+  <div class="stat">
+    <div class="stat-top"><span class="stat-label">Всего отправлено</span></div>
+    <span class="stat-value">{{ campaign.sent_total if campaign else 0 }}</span>
+    <span class="stat-note">за всё время</span>
+  </div>
+  <div class="stat accent">
+    <div class="stat-top"><span class="stat-label">Ошибок</span></div>
+    <span class="stat-value">{{ campaign.failed_total if campaign else 0 }}</span>
+    <span class="stat-note">не дошло или нет перевода</span>
+  </div>
+</div>
+
+<div class="cols">
+  <section class="card">
+    <div class="card-head"><h2>Новая кампания</h2></div>
+    <form method="post" action="/group-campaigns" class="stack">
+      <label>Название<input name="name" placeholder="Крипто-чаты, ноябрь"></label>
+      <label>Аккаунт-отправитель
+        <select name="account_id" required>
+          <option value="">— выберите —</option>
+          {% for account in accounts %}
+          <option value="{{ account.id }}">#{{ account.id }} {{ account.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Шаблон
+        <select name="template_id" required>
+          <option value="">— выберите —</option>
+          {% for item in templates %}
+          <option value="{{ item.id }}">{{ item.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <div class="grid-3">
+        <label>Пауза от, сек<input name="interval_min" type="number" min="5" value="120"></label>
+        <label>Пауза до, сек<input name="interval_max" type="number" min="5" value="300"></label>
+        <label>Лимит в день<input name="daily_limit" type="number" min="1" max="500" value="40"></label>
+      </div>
+      <div class="grid-2">
+        <label>Порог балла ИИ<input name="min_score" type="number" min="0" max="100" value="45"></label>
+        <label>Языки чатов (пусто — любые)<input name="langs" placeholder="ru, en"></label>
+      </div>
+      <div class="check-row">
+        <input type="checkbox" id="auto_join" name="auto_join" value="1" checked>
+        <label for="auto_join">Вступать в чат перед отправкой</label>
+      </div>
+      <div class="check-row">
+        <input type="checkbox" id="translate_fallback" name="translate_fallback" value="1" checked>
+        <label for="translate_fallback">Переводить шаблон ИИ, если ручной версии нет</label>
+      </div>
+      <button class="btn primary" type="submit">Создать кампанию</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Кампании</h2><span class="muted small">{{ items|length }} шт.</span></div>
+    {% if items %}
+    <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>#</th><th>Название</th><th>Статус</th><th>Отправлено</th><th></th></tr></thead>
+      <tbody>
+      {% for item in items %}
+        <tr>
+          <td class="mono faint">{{ item.id }}</td>
+          <td><a href="/group-campaigns?campaign_id={{ item.id }}">{{ item.name }}</a></td>
+          <td>{{ chip(item.status) }}</td>
+          <td class="mono">{{ item.sent_total }}</td>
+          <td class="actions-cell"><a class="btn ghost sm" href="/group-campaigns?campaign_id={{ item.id }}">Открыть</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}<div class="empty">Кампаний пока нет</div>{% endif %}
+  </section>
+</div>
+
+{% if campaign %}
+<div class="cols">
+  <section class="card">
+    <div class="card-head"><h2>Настройки кампании</h2><span class="muted small">#{{ campaign.id }}</span></div>
+    <form method="post" action="/group-campaigns/{{ campaign.id }}/update" class="stack">
+      <label>Название<input name="name" value="{{ campaign.name }}"></label>
+      <div class="grid-2">
+        <label>Аккаунт-отправитель
+          <select name="account_id">
+            {% for account in accounts %}
+            <option value="{{ account.id }}" {{ 'selected' if account.id == campaign.account_id }}>#{{ account.id }} {{ account.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Шаблон
+          <select name="template_id">
+            {% for item in templates %}
+            <option value="{{ item.id }}" {{ 'selected' if item.id == campaign.template_id }}>{{ item.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="grid-3">
+        <label>Пауза от, сек<input name="interval_min" type="number" value="{{ campaign.interval_min }}"></label>
+        <label>Пауза до, сек<input name="interval_max" type="number" value="{{ campaign.interval_max }}"></label>
+        <label>Лимит в день<input name="daily_limit" type="number" value="{{ campaign.daily_limit }}"></label>
+      </div>
+      <div class="grid-2">
+        <label>Порог балла<input name="min_score" type="number" value="{{ campaign.min_score }}"></label>
+        <label>Языки<input name="langs" value="{{ campaign.langs }}" placeholder="ru, en"></label>
+      </div>
+      <div class="check-row">
+        <input type="checkbox" id="auto_join2" name="auto_join" value="1" {{ 'checked' if campaign.auto_join }}>
+        <label for="auto_join2">Вступать в чат перед отправкой</label>
+      </div>
+      <div class="check-row">
+        <input type="checkbox" id="translate_fallback2" name="translate_fallback" value="1" {{ 'checked' if campaign.translate_fallback }}>
+        <label for="translate_fallback2">Переводить шаблон ИИ при отсутствии версии</label>
+      </div>
+      <div class="actions">
+        <button class="btn primary" type="submit">Сохранить</button>
+      </div>
+    </form>
+    <form method="post" action="/group-campaigns/{{ campaign.id }}/delete" onsubmit="return confirm('Удалить кампанию и её журнал?')" style="margin-top:12px">
+      <button class="btn danger sm">Удалить кампанию</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Языки чатов</h2><span class="muted small">одобренные</span></div>
+    {% if languages %}
+    <div class="chips">
+      {% for lang, count in languages.items() %}
+      <span class="lang-badge">{{ lang }} · {{ count }}</span>
+      {% endfor %}
+    </div>
+    {% else %}<div class="empty">Нет одобренных чатов</div>{% endif %}
+    <p class="section-note">Текст берётся из ручной версии шаблона на язык чата. Если её нет и включён перевод — ИИ переводит базовый текст и кэширует результат.</p>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Журнал отправок</h2><span class="muted small">последние 50</span></div>
+  {% if logs %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Чат</th><th>Язык</th><th>Статус</th><th>Текст</th><th>Ошибка</th><th>Время</th></tr></thead>
+    <tbody>
+    {% for item in logs %}
+      <tr>
+        <td>{{ item.chat_title }}</td>
+        <td><span class="lang-badge">{{ item.lang or '—' }}</span></td>
+        <td>{{ chip(item.status) }}</td>
+        <td class="body-cell">{{ item.body[:90] }}{% if item.body|length > 90 %}…{% endif %}</td>
+        <td class="muted small">{{ item.error or '—' }}</td>
+        <td class="muted small">{{ item.created_at|dt }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<div class="empty">Отправок ещё не было</div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

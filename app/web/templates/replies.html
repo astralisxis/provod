@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block title %}Ответы · Провод{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Ответы лидов</h1><p class="muted">{{ total }} всего</p></div>
+
+<section class="card">
+  {% if replies %}
+  <ul class="replies">
+    {% for reply in replies %}
+    {% set lead = leads_map.get(reply.lead_id) %}
+    <li>
+      <div class="reply-head">
+        <strong>{{ lead.name if lead and lead.name else (reply.name or reply.phone) }}</strong>
+        <span class="mono muted">{{ reply.phone }}</span>
+        <span class="feed-time">{{ reply.created_at|dt('%d.%m %H:%M') }}</span>
+      </div>
+      <div class="reply-body">{{ reply.text }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {{ pager('/replies', page_number, pages) }}
+  {% else %}<div class="empty">Ответов пока нет</div>{% endif %}
+</section>
+{% endblock %}
