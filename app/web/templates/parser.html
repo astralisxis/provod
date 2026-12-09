@@ -39,7 +39,7 @@
   <div class="stat accent">
     <div class="stat-top"><span class="stat-label">Отклонены</span></div>
     <span class="stat-value">{{ counts.get('rejected', 0) }}</span>
-    <span class="stat-note">низкий балл или канал</span>
+    <span class="stat-note">низкий балл</span>
   </div>
   <div class="stat">
     <div class="stat-top"><span class="stat-label">Отправлено</span></div>
@@ -89,7 +89,14 @@
         <input name="sample_size" type="number" min="5" max="200" value="60">
       </label>
       <button class="btn primary" type="submit">Создать задание</button>
-      <p class="section-note">Если по ключу ничего не нашлось, ИИ предложит близкую формулировку и поиск повторится. Аккаунт-парсер только читает и вступает — сообщения он не отправляет.</p>
+      <p class="section-note">
+        Ключи уходят в <b>глобальный поиск Telegram</b> (<code>messages.SearchGlobal</code>) —
+        ищутся тематические группы по всей сети, а не только те, что уже есть
+        в диалогах аккаунта. Каналы отбрасываются: писать в них нельзя.
+        Если по ключу ничего не нашлось, ИИ предложит близкую формулировку и
+        поиск повторится. Аккаунт-парсер только читает и вступает — сообщения
+        он не отправляет.
+      </p>
     </form>
   </section>
 

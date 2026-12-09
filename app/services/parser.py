@@ -293,6 +293,13 @@ async def _parse_job(job_id: int) -> None:
             state.found += 1
 
             title = (item.get("title") or "").strip()
+
+            # Каналы не парсим вовсе: писать в них нельзя. Отсекаем до
+            # чтения и оценки, чтобы не тратить на них запросы и токены.
+            if (item.get("kind") or "group") == "channel":
+                _touch("read", f"Пропускаю канал «{title}»")
+                continue
+
             _touch("read", f"Читаю «{title}» ({state.found} из {len(found)} в этой выдаче)")
 
             about = (item.get("about") or "").strip() or None
@@ -383,6 +390,8 @@ async def _parse_job(job_id: int) -> None:
                     continue
                 seen_ids.add(int(key))
             title = (item.get("title") or "").strip()
+            if (item.get("kind") or "group") == "channel":
+                continue
             _touch("read", f"Читаю «{title}»")
             about = (item.get("about") or "").strip() or None
             try:

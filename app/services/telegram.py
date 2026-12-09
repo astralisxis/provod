@@ -62,7 +62,6 @@ try:  # Telethon импортируется лениво, чтобы панел�
     )
     from telethon.tl.functions.account import UpdateStatusRequest
     from telethon.tl.functions.channels import GetFullChannelRequest, JoinChannelRequest
-    from telethon.tl.functions.contacts import SearchRequest as ContactSearchRequest
     from telethon.tl.functions.messages import (
         CheckChatInviteRequest,
         ImportChatInviteRequest,
@@ -93,7 +92,6 @@ except Exception as exc:  # noqa: BLE001
     UpdateStatusRequest = None  # type: ignore[assignment]
     JoinChannelRequest = None  # type: ignore[assignment]
     GetFullChannelRequest = None  # type: ignore[assignment]
-    ContactSearchRequest = None  # type: ignore[assignment]
     SearchGlobalRequest = None  # type: ignore[assignment]
     CheckChatInviteRequest = None  # type: ignore[assignment]
     ImportChatInviteRequest = None  # type: ignore[assignment]
@@ -198,6 +196,32 @@ async def check_proxy_url(url: str) -> tuple[bool, str]:
 
 def _session_path(account_id: int):
     return settings.sessions_path / f"acc_{account_id}.session"
+
+
+def _input_peer_from(chats: dict, peer: Any) -> Any:
+    """Строит input-peer для курсора пагинации глобального поиска.
+
+    SearchGlobal ждёт `offset_peer` — ссылку на чат последнего полученного
+    сообщения. Без неё следующая страница повторяет предыдущую.
+    """
+    if peer is None:
+        return None
+    channel_id = getattr(peer, "channel_id", None)
+    if channel_id is not None:
+        chat = chats.get(channel_id)
+        if chat is not None and InputPeerChannel is not None:
+            access_hash = getattr(chat, "access_hash", None)
+            if access_hash is not None:
+                return InputPeerChannel(int(channel_id), int(access_hash))
+        return None
+    chat_id = getattr(peer, "chat_id", None)
+    if chat_id is not None and InputPeerChat is not None:
+        return InputPeerChat(int(chat_id))
+    user_id = getattr(peer, "user_id", None)
+    if user_id is not None and InputPeerUser is not None:
+        # Пользовательские результаты нам не нужны, но курсор собрать надо.
+        return None
+    return None
 
 
 def _split_text(text: str, limit: int = 4096) -> list[str]:
@@ -1313,14 +1337,17 @@ class TelegramManager:
         }
 
     async def search_chats(
-        self, account_id: int, query: str, limit: int = 40
+        self, account_id: int, query: str, limit: int = 40, *, groups_only: bool = True
     ) -> list[dict]:
-        """Глобальный поиск по сети: группы и каналы под ключевое слово.
+        """Ищет тематические ГРУППЫ по всему Telegram, а не по своим диалогам.
 
-        Идём двумя путями сразу — `contacts.Search` (папка контактов и
-        публичных чатов) и `messages.SearchGlobal` (вся сеть). Часть
-        аккаунтов не получает результатов в первом, часть во втором, поэтому
-        объединение даёт заметно больше, чем каждый по отдельности.
+        Основной путь — `messages.SearchGlobal`: он ищет сообщения по всей
+        сети и возвращает чаты, где ключевое слово реально обсуждается.
+        Старый вариант с `contacts.Search` смотрел только в диалоги аккаунта,
+        поэтому «поиск» находил ровно то, что и так уже было под рукой.
+
+        Каналы (broadcast) отбрасываются: в них нельзя писать, а задача —
+        именно чаты. Возвращаются только группы и обычные чаты.
         """
         runtime = self.runtime(account_id)
         client = runtime.client
@@ -1330,7 +1357,7 @@ class TelegramManager:
         if not words:
             return []
 
-        found: dict[str, dict] = {}
+        found: dict[int, dict] = {}
 
         def remember(chat: Any, source: str) -> None:
             if chat is None:
@@ -1340,13 +1367,19 @@ class TelegramManager:
                 return
             broadcast = bool(getattr(chat, "broadcast", False))
             megagroup = bool(getattr(chat, "megagroup", False))
-            if not (broadcast or megagroup or getattr(chat, "chat", False)):
+            is_chat = bool(getattr(chat, "chat", False)) or bool(
+                getattr(chat, "participants_count", None)
+            )
+            # Канал писать не даст — в выдачу не берём вовсе.
+            if groups_only and broadcast:
                 return
-            key = str(getattr(chat, "id", "") or "") or title
-            if key in found:
+            if not (megagroup or is_chat or broadcast):
                 return
-            found[key] = {
-                "chat_id": getattr(chat, "id", None),
+            chat_id = getattr(chat, "id", None)
+            if chat_id is None or chat_id in found:
+                return
+            found[chat_id] = {
+                "chat_id": chat_id,
                 "access_hash": getattr(chat, "access_hash", None),
                 "title": title,
                 "username": getattr(chat, "username", None),
@@ -1356,48 +1389,89 @@ class TelegramManager:
                 "source": source,
             }
 
-        async with runtime.send_lock:
-            if ContactSearchRequest is not None:
-                try:
-                    result = await client(ContactSearchRequest(q=words, limit=limit))
-                    for chat in list(getattr(result, "chats", None) or []):
-                        remember(chat, "contacts")
-                except (RPCError, FloodWaitError) as exc:
-                    log.info("contacts.Search по «%s» не сработал: %s", words, exc)
-                except Exception:  # noqa: BLE001
-                    log.debug("contacts.Search упал", exc_info=True)
+        page_size = max(20, min(100, limit))
 
-            if SearchGlobalRequest is not None and len(found) < limit:
-                try:
-                    result = await client(
-                        SearchGlobalRequest(
-                            q=words,
-                            filter=InputMessagesFilterEmpty(),
-                            min_date=None,
-                            max_date=None,
-                            offset_rate=0,
-                            offset_peer=InputPeerEmpty(),
-                            offset_id=0,
-                            limit=limit,
-                        )
-                    )
-                    for chat in list(getattr(result, "chats", None) or []):
+        async with runtime.send_lock:
+            # 1. Главный путь: глобальный поиск сообщений по ключу.
+            if SearchGlobalRequest is not None:
+                offset_rate = 0
+                offset_id = 0
+                offset_peer = InputPeerEmpty()
+                for _page in range(4):
+                    request_kwargs = {
+                        "q": words,
+                        "filter": InputMessagesFilterEmpty(),
+                        "min_date": None,
+                        "max_date": None,
+                        "offset_rate": offset_rate,
+                        "offset_peer": offset_peer,
+                        "offset_id": offset_id,
+                        "limit": page_size,
+                    }
+                    # Новые слои умеют фильтровать по типу чата на стороне
+                    # Telegram: просим только группы и не тащим каналы.
+                    strict = dict(request_kwargs)
+                    if groups_only:
+                        strict["groups_only"] = True
+                        strict["broadcasts_only"] = False
+                    try:
+                        try:
+                            result = await client(SearchGlobalRequest(**strict))
+                        except TypeError:
+                            result = await client(SearchGlobalRequest(**request_kwargs))
+                    except FloodWaitError as exc:
+                        seconds = int(getattr(exc, "seconds", 60) or 60)
+                        log.info("SearchGlobal «%s»: FloodWait %s c", words, seconds)
+                        if seconds > 120:
+                            break
+                        await asyncio.sleep(seconds + 1)
+                        continue
+                    except Exception as exc:  # noqa: BLE001
+                        log.info("SearchGlobal по «%s» не сработал: %s", words, exc)
+                        break
+
+                    chats = {
+                        getattr(chat, "id", None): chat
+                        for chat in list(getattr(result, "chats", None) or [])
+                    }
+                    for chat in chats.values():
                         remember(chat, "global")
-                except (RPCError, FloodWaitError) as exc:
-                    log.info("SearchGlobal по «%s» не сработал: %s", words, exc)
-                except Exception:  # noqa: BLE001
-                    log.debug("SearchGlobal упал", exc_info=True)
-                # Сообщения глобального поиска дают ещё и чаты, которых нет
-                # в result.chats (иногда только peer внутри сообщения).
-                try:
-                    for message in list(getattr(result, "messages", None) or [])[:limit]:
-                        chat = getattr(message, "chat", None) or getattr(
-                            message, "peer_id", None
-                        )
-                        if chat is not None and hasattr(chat, "title"):
+
+                    # Сообщение ссылается на peer канала — по id находим чат
+                    # в result.chats и берём его метаданные.
+                    messages = list(getattr(result, "messages", None) or [])
+                    for message in messages:
+                        peer = getattr(message, "peer_id", None)
+                        channel_id = getattr(peer, "channel_id", None)
+                        if channel_id is None:
+                            continue
+                        chat = chats.get(channel_id)
+                        if chat is not None:
                             remember(chat, "global_msg")
-                except Exception:  # noqa: BLE001
-                    pass
+
+                    if len(found) >= limit:
+                        break
+                    next_rate = int(getattr(result, "next_rate", 0) or 0)
+                    if not messages:
+                        break
+                    last = messages[-1]
+                    last_id = int(getattr(last, "id", 0) or 0)
+                    if not last_id:
+                        break
+                    # Для следующей страницы Telegram ждёт peer последнего
+                    # сообщения. Без него страница повторит предыдущую.
+                    last_peer = _input_peer_from(chats, getattr(last, "peer_id", None))
+                    if last_peer is None:
+                        break
+                    offset_rate = next_rate
+                    offset_id = last_id
+                    offset_peer = last_peer
+                    # Не давим на Telegram: между страницами держим паузу.
+                    await asyncio.sleep(1.0)
+
+            # 2. `contacts.Search` намеренно не используем: он ищет по уже
+            # существующим диалогам аккаунта и создаёт иллюзию «поиска»,
+            # возвращая ровно то, что и так лежит в списке чатов.
 
         return list(found.values())[: max(1, limit)]
 

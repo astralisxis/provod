@@ -240,11 +240,11 @@ def test_parser_saves_only_passing_chats(monkeypatch):
 
     with SessionLocal() as db:
         rows = {row.chat_id: row for row in db.query(ParsedChat).all()}
-        # Группа одобрена к рассмотрению, канал — нет (писать нельзя).
+        # Группа одобрена к рассмотрению.
         assert rows[1].status == CHAT_PENDING
         assert rows[1].lang == "ru"
-        assert rows[2].status == CHAT_REJECTED
-        assert rows[2].can_write is False
+        # Канал не сохраняется вовсе: парсер берёт только чаты.
+        assert 2 not in rows
         job = db.get(ParseJob, job_id)
         assert job.saved_total == 1
 
@@ -681,3 +681,100 @@ def test_start_twice_is_rejected_while_running(monkeypatch):
     asyncio.run(scenario())
     parser.state.running = False
     parser._task = None
+
+# --------------------------------------------------------------------------- #
+# Поиск идёт по всему Telegram, а не по диалогам аккаунта
+# --------------------------------------------------------------------------- #
+class _FakeSearchClient:
+    """Отвечает на SearchGlobal: две группы и канал (канал надо отбросить)."""
+
+    def __init__(self):
+        self.requests: list[str] = []
+
+    def is_connected(self) -> bool:
+        return True
+
+    async def __call__(self, request):
+        name = type(request).__name__
+        self.requests.append(name)
+        if name == "SearchGlobalRequest":
+            groups = [
+                _fake_chat(11, "Крипта обмен", megagroup=True),
+                _fake_chat(12, "Арбитраж чат", megagroup=True),
+                _fake_chat(13, "Крипта новости", broadcast=True),
+            ]
+            return _fake_result(groups, next_rate=0, message_ids=[1, 2])
+        # contacts.Search не должен быть основным источником.
+        return _fake_result([], next_rate=0, message_ids=[])
+
+
+def _fake_chat(chat_id: int, title: str, *, megagroup: bool = False, broadcast: bool = False):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=chat_id,
+        title=title,
+        username=f"chat{chat_id}",
+        access_hash=chat_id * 10,
+        megagroup=megagroup,
+        broadcast=broadcast,
+        participants_count=500,
+        chat=False,
+    )
+
+
+def _fake_result(chats, *, next_rate: int, message_ids: list[int]):
+    from types import SimpleNamespace
+
+    messages = [
+        SimpleNamespace(id=mid, peer_id=SimpleNamespace(channel_id=chats[0].id if chats else 0))
+        for mid in message_ids
+    ]
+    return SimpleNamespace(chats=chats, messages=messages, next_rate=next_rate)
+
+
+def _runtime_for(client) -> None:
+    from app.services.telegram import manager
+
+    runtime = manager.runtime(1)
+    runtime.client = client
+    runtime.status = "connected"
+    runtime.account_id = 1
+
+
+@pytest.fixture(autouse=True)
+def clean_manager():
+    """Не оставляем поддельные подключённые аккаунты в глобальном менеджере.
+
+    Иначе следующий тест (например, проверка username) увидит «подключённый»
+    аккаунт и пойдёт не по той ветке.
+    """
+    from app.services.telegram import manager
+
+    yield
+    manager._runtimes.clear()
+    parser.state.running = False
+    parser._task = None
+
+
+def test_search_chats_uses_global_search_and_drops_channels():
+    from app.services.telegram import manager
+
+    client = _FakeSearchClient()
+    _runtime_for(client)
+
+    results = asyncio.run(manager.search_chats(1, "крипта", limit=40))
+
+    assert "SearchGlobalRequest" in client.requests, "поиск обязан идти по сети"
+    ids = {row["chat_id"] for row in results}
+    assert ids == {11, 12}, f"канал должен быть отброшен, получено {ids}"
+    assert all(row["kind"] == "group" for row in results)
+
+
+def test_search_chats_returns_empty_for_blank_query():
+    from app.services.telegram import manager
+
+    client = _FakeSearchClient()
+    _runtime_for(client)
+    assert asyncio.run(manager.search_chats(1, "   ")) == []
+    assert client.requests == []
