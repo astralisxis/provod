@@ -22,6 +22,7 @@ import re
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
@@ -78,6 +79,30 @@ def _looks_negative(title: str, about: str | None, negatives: list[str]) -> bool
         return False
     blob = f"{title} {about or ''}".lower()
     return any(word in blob for word in negatives)
+
+
+def _activity_rejection(
+    activity: dict,
+    *,
+    max_inactive_days: int,
+    min_recent_messages: int,
+    min_unique_authors: int,
+) -> str | None:
+    """Проверяемые ограничения выполняются раньше субъективной ИИ-оценки."""
+    messages = activity.get("messages") or []
+    latest = activity.get("latest_message_at")
+    if not messages or not isinstance(latest, datetime):
+        return "Не найдены текстовые сообщения людей с доступными датами и авторами"
+    latest = latest.replace(tzinfo=timezone.utc) if latest.tzinfo is None else latest.astimezone(timezone.utc)
+    if max_inactive_days and latest < datetime.now(timezone.utc) - timedelta(days=max_inactive_days):
+        return f"Чат неактивен: последнее сообщение человека {latest:%d.%m.%Y}, старше {max_inactive_days} дн."
+    recent = int(activity.get("recent_messages") or 0)
+    authors = int(activity.get("unique_authors") or 0)
+    if min_recent_messages and recent < min_recent_messages:
+        return f"Мало сообщений людей за 7 дней: {recent}, нужно не менее {min_recent_messages}"
+    if min_unique_authors and authors < min_unique_authors:
+        return f"Мало разных авторов за 7 дней: {authors}, нужно не менее {min_unique_authors}"
+    return None
 
 
 @dataclass
@@ -265,6 +290,10 @@ async def _parse_job(job_id: int) -> None:
         max_rewrites = max(0, min(10, job.max_rewrites))
         search_limit = max(5, min(100, job.search_limit))
         sample_size = max(5, min(200, job.sample_size))
+        max_inactive_days = max(0, min(365, job.max_inactive_days))
+        min_recent_messages = max(0, min(200, job.min_recent_messages))
+        min_unique_authors = max(0, min(200, job.min_unique_authors))
+        exclude_official = bool(job.exclude_official)
         keyword_blob = ", ".join(keywords)
 
     if account_id is None:
@@ -346,16 +375,36 @@ async def _parse_job(job_id: int) -> None:
                 }, status=CHAT_REJECTED)
                 continue
 
-            messages: list[str] = []
-            read_error = ""
-            try:
-                messages = await manager.chat_messages(
-                    account_id, int(item.get("chat_id") or 0), item.get("access_hash"),
-                    limit=sample_size,
+            activity: dict = {}
+            rejection = ""
+            if exclude_official and item.get("verified"):
+                rejection = "Официальная верифицированная группа исключена настройками"
+            else:
+                try:
+                    activity = await manager.chat_activity(
+                        account_id, int(item.get("chat_id") or 0), item.get("access_hash"),
+                        limit=sample_size, recent_days=7,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    rejection = f"Не удалось проверить активность: {type(exc).__name__}: {exc}"[:300]
+                    log.info("Не прочитал «%s»: %s", title, rejection)
+                else:
+                    rejection = _activity_rejection(
+                        activity,
+                        max_inactive_days=max_inactive_days,
+                        min_recent_messages=min_recent_messages,
+                        min_unique_authors=min_unique_authors,
+                    ) or ""
+            item["activity"] = activity
+            if rejection:
+                _save_chat(
+                    job_id, account_id, item, about, members, query,
+                    {"ok": False, "lang": None, "topic": None, "score": 0, "reason": rejection},
+                    status=CHAT_REJECTED, force_reject=True,
                 )
-            except Exception as exc:  # noqa: BLE001
-                read_error = f"{type(exc).__name__}: {exc}"[:200]
-                log.info("Не прочитал «%s»: %s", title, read_error)
+                await asyncio.sleep(SLEEP_BETWEEN_CHATS)
+                continue
+            messages = activity["messages"]
 
             _touch("evaluate", f"ИИ оценивает «{title}»")
             try:
@@ -365,6 +414,7 @@ async def _parse_job(job_id: int) -> None:
                     messages=messages,
                     keywords=keyword_blob,
                     min_score=min_score,
+                    activity=activity,
                 )
             except Exception as exc:  # noqa: BLE001
                 log.warning("Оценка «%s» упала: %s", title, exc)
@@ -372,14 +422,17 @@ async def _parse_job(job_id: int) -> None:
                     "ok": False, "lang": None, "topic": None, "score": 0,
                     "reason": f"оценка не удалась: {type(exc).__name__}",
                 }
-            if read_error and not messages:
-                verdict["reason"] = (verdict.get("reason") or "") + f" · чтение: {read_error}"
+            official_rejected = exclude_official and verdict.get("official") is True
+            if official_rejected:
+                verdict["score"] = 0
+                verdict["reason"] = "Официальное сообщество проекта: " + (verdict.get("reason") or "исключено настройками")
 
             score = int(verdict.get("score") or 0)
             can_write = (item.get("kind") or "group") != "channel" and item.get("can_write", True)
-            status = CHAT_PENDING if score >= min_score and can_write else CHAT_REJECTED
+            status = CHAT_PENDING if verdict.get("ok") and score >= min_score and can_write and not official_rejected else CHAT_REJECTED
             effective_status = _save_chat(
-                job_id, account_id, item, about, members, query, verdict, status=status
+                job_id, account_id, item, about, members, query, verdict, status=status,
+                force_reject=official_rejected,
             )
             if effective_status == CHAT_PENDING:
                 saved += 1
@@ -419,6 +472,7 @@ def _save_chat(
     verdict: dict,
     *,
     status: str,
+    force_reject: bool = False,
 ) -> str | None:
     chat_id = item.get("chat_id")
     title = (item.get("title") or "").strip()[:300]
@@ -442,11 +496,24 @@ def _save_chat(
         row.topic = (verdict.get("topic") or None)
         row.score = int(verdict.get("score") or 0)
         row.reason = (verdict.get("reason") or "")[:400] or None
+        activity = item.get("activity") or {}
+        latest = activity.get("latest_message_at")
+        if isinstance(latest, datetime):
+            latest = latest.replace(tzinfo=timezone.utc) if latest.tzinfo is None else latest.astimezone(timezone.utc)
+            row.last_activity_at = latest.replace(tzinfo=None)
+        else:
+            row.last_activity_at = None
+        row.recent_messages = max(0, int(activity.get("recent_messages") or 0))
+        row.unique_authors = max(0, int(activity.get("unique_authors") or 0))
         row.can_write = (item.get("kind") or "group") != "channel" and item.get("can_write", True)
         # Повторный поиск сохраняет одобрение оператора
         # и историю уже отправленных сообщений.
         if existing is None or existing.status not in {CHAT_APPROVED, CHAT_SENT}:
             row.status = status
+        elif force_reject and existing.status != CHAT_SENT:
+            # Фактический провал свежести/читаемости не должен оставлять
+            # ранее одобренную группу в очереди автосендера.
+            row.status = CHAT_REJECTED
         if existing is None:
             db.add(row)
         db.commit()

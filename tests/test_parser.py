@@ -184,12 +184,20 @@ def _fake_search(monkeypatch, results):
     async def fake_about(account_id, chat_id, access_hash):
         return {"about": "тематический чат", "members": 500}
 
-    async def fake_messages(account_id, chat_id, access_hash, limit=60):
-        return ["Привет, обсуждаем обмен крипты"]
+    async def fake_activity(account_id, chat_id, access_hash, limit=60, *, recent_days=7):
+        from datetime import datetime, timezone
+        return {
+            "messages": ["Привет, обсуждаем обмен крипты"] * 5,
+            "latest_message_at": datetime.now(timezone.utc),
+            "recent_messages": 5,
+            "unique_authors": 3,
+            "sampled_messages": 5,
+            "recent_days": recent_days,
+        }
 
     monkeypatch.setattr(parser.manager, "search_chats", fake_search_chats)
     monkeypatch.setattr(parser.manager, "chat_about", fake_about)
-    monkeypatch.setattr(parser.manager, "chat_messages", fake_messages)
+    monkeypatch.setattr(parser.manager, "chat_activity", fake_activity)
     return calls
 
 

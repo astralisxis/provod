@@ -660,6 +660,17 @@ kbd {
   gap:8px;
   margin-bottom:18px
 }
+.overview-strip>.quick-links {
+  flex:1 1 320px;
+  min-width:0;
+  justify-content:flex-end;
+  margin:0;
+  padding:10px 12px
+}
+.overview-strip>.quick-links>a {
+  justify-content:center;
+  white-space:nowrap
+}
 .quick-links>a {
   display:flex;
   gap:9px;
@@ -2210,6 +2221,9 @@ body[data-density=compact] .chart {
   .cols {
     gap:12px
   }
+  .cols:has(>#new-job) {
+    grid-template-columns:minmax(0,1fr)
+  }
   .stats-grid {
     grid-template-columns:repeat(auto-fit,minmax(120px,1fr))
   }
@@ -2228,6 +2242,11 @@ body[data-density=compact] .chart {
   }
   .toolbar-divider {
     display:none
+  }
+  .overview-strip>.quick-links {
+    flex-basis:100%;
+    justify-content:flex-start;
+    border-top:1px solid var(--edge)
   }
 }
 @media(max-width:880px) {

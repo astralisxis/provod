@@ -420,6 +420,10 @@ class ParseJob(Base):
     max_rewrites: Mapped[int] = mapped_column(Integer, default=3)
     search_limit: Mapped[int] = mapped_column(Integer, default=40)
     sample_size: Mapped[int] = mapped_column(Integer, default=60)
+    max_inactive_days: Mapped[int] = mapped_column(Integer, default=7)
+    min_recent_messages: Mapped[int] = mapped_column(Integer, default=5)
+    min_unique_authors: Mapped[int] = mapped_column(Integer, default=3)
+    exclude_official: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # Накопленный счётчик по прогону.
     found_total: Mapped[int] = mapped_column(Integer, default=0)
@@ -454,6 +458,11 @@ class ParsedChat(Base):
     members: Mapped[int] = mapped_column(Integer, default=0)
     about: Mapped[str | None] = mapped_column(Text, nullable=True)
     matched_keyword: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+    # Проверенные текстовые сообщения людей в просмотренной выборке.
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    recent_messages: Mapped[int] = mapped_column(Integer, default=0)
+    unique_authors: Mapped[int] = mapped_column(Integer, default=0)
 
     # Результат оценки ИИ.
     lang: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)

@@ -8,6 +8,7 @@ import logging
 import random
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -77,6 +78,7 @@ try:  # Telethon импортируется лениво, чтобы панел�
         InputPeerUser,
         InputPhoneContact,
         PeerUser,
+        User,
     )
 
     TELEGRAM_AVAILABLE = True
@@ -99,6 +101,7 @@ except Exception as exc:  # noqa: BLE001
     InputPeerChat = None  # type: ignore[assignment]
     InputPhoneContact = None  # type: ignore[assignment]
     PeerUser = None  # type: ignore[assignment]
+    User = None  # type: ignore[assignment]
     FloodWaitError = ()  # type: ignore[assignment]
     PasswordHashInvalidError = ()  # type: ignore[assignment]
     PhoneCodeExpiredError = ()  # type: ignore[assignment]
@@ -1367,6 +1370,7 @@ class TelegramManager:
                 "members": int(getattr(chat, "participants_count", 0) or 0),
                 "about": None,
                 "source": "global_search",
+                "verified": bool(getattr(chat, "verified", False)),
                 "can_write": not any(
                     bool(getattr(getattr(chat, "default_banned_rights", None), flag, False))
                     for flag in ("send_messages", "send_plain")
@@ -1485,6 +1489,80 @@ class TelegramManager:
                 f"FloodWait {int(getattr(exc, 'seconds', 60) or 60)}"
             ) from exc
         return texts
+
+    async def chat_activity(
+        self,
+        account_id: int,
+        chat_id: int,
+        access_hash: int | None,
+        limit: int = 60,
+        *,
+        recent_days: int = 7,
+    ) -> dict:
+        """Измеряет активность по датам и авторам ограниченной выборки.
+
+        message.sender заполнен Telethon из users/chats той же страницы.
+        Отдельных запросов за каждым автором нет. Боты, сообщения каналов,
+        служебные записи и неизвестные авторы не считаются разговором людей.
+        Метрики описывают только выборку, а не весь объём сообщений за неделю.
+        """
+        runtime = self.runtime(account_id)
+        client = runtime.client
+        if not runtime.connected or client is None:
+            raise RuntimeError("Telegram-аккаунт не подключён")
+        now = datetime.now(timezone.utc)
+        recent_days = max(1, int(recent_days))
+        cutoff = now - timedelta(days=recent_days)
+        latest: datetime | None = None
+        recent_messages = 0
+        authors: set[int] = set()
+        texts: list[str] = []
+        sampled = 0
+        unidentified = 0
+        async with runtime.send_lock:
+            entity = await client.get_entity(
+                InputPeerChannel(int(chat_id), int(access_hash))
+                if access_hash is not None
+                else int(chat_id)
+            )
+            try:
+                async for message in client.iter_messages(entity, limit=max(1, min(200, limit))):
+                    sampled += 1
+                    text = (getattr(message, "message", None) or "").strip()
+                    if len(text) < 3 or getattr(message, "action", None) is not None:
+                        continue
+                    sender = getattr(message, "sender", None)
+                    # User excludes anonymous channel/admin posts as well as
+                    # bot-style channel mirrors in a discussion group.
+                    if User is None or not isinstance(sender, User):
+                        unidentified += 1
+                        continue
+                    if getattr(sender, "bot", False) or getattr(sender, "deleted", False):
+                        continue
+                    date = getattr(message, "date", None)
+                    if not isinstance(date, datetime):
+                        continue
+                    date = date.replace(tzinfo=timezone.utc) if date.tzinfo is None else date.astimezone(timezone.utc)
+                    if date > now + timedelta(minutes=5):
+                        continue
+                    texts.append(text)
+                    latest = max(latest, date) if latest else date
+                    if date >= cutoff:
+                        recent_messages += 1
+                        authors.add(int(sender.id))
+            except FloodWaitError as exc:
+                raise RuntimeError(
+                    f"FloodWait {int(getattr(exc, 'seconds', 60) or 60)} секунд"
+                ) from exc
+        return {
+            "messages": texts,
+            "latest_message_at": latest,
+            "recent_messages": recent_messages,
+            "unique_authors": len(authors),
+            "sampled_messages": sampled,
+            "unidentified_messages": unidentified,
+            "recent_days": recent_days,
+        }
 
     async def send_chat_text(
         self, account_id: int, chat_id: int, access_hash: int | None, text: str

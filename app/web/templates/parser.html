@@ -65,7 +65,7 @@
         </label>
       </div>
       <label>Ключевые слова
-        <textarea name="keywords" rows="2" placeholder="крипта, обменник, арбитраж" required></textarea>
+        <textarea name="keywords" rows="2" placeholder="обмен USDT, TRON чат, криптообмен" required></textarea>
       </label>
       <div class="grid-2">
         <label>Минус-слова
@@ -89,6 +89,24 @@
       <label>Сколько сообщений читать на чат
         <input name="sample_size" type="number" min="5" max="200" value="60">
       </label>
+      <div class="stack form-section">
+        <h3>Качество и активность</h3>
+        <div class="grid-3">
+          <label>Последнее сообщение, не старше дней
+            <input name="max_inactive_days" type="number" min="0" max="365" value="7">
+          </label>
+          <label>Минимум сообщений за 7 дней
+            <input name="min_recent_messages" type="number" min="0" max="200" value="5">
+          </label>
+          <label>Минимум авторов за 7 дней
+            <input name="min_unique_authors" type="number" min="0" max="200" value="3">
+          </label>
+        </div>
+        <label>Официальные ресурсы
+          <select name="exclude_official"><option value="true">Исключать</option><option value="false">Оставлять</option></select>
+        </label>
+        <p class="muted small">Считаются текстовые сообщения людей в просмотренной выборке; боты и служебные сообщения исключены. 0 отключает отдельный порог. Недоступная или пустая история не проходит отбор.</p>
+      </div>
       <button class="btn primary" type="submit" {% if not accounts %}disabled{% endif %}>Создать задание</button>
       {% if not accounts %}<p class="muted small">Нет аккаунтов для поиска. <a href="/accounts">Подключить Telegram</a></p>{% endif %}
       <details class="form-section"><summary>Как работает поиск</summary><p class="muted small">Поиск публичных групп по названиям и username в Telegram. Локальные чаты аккаунта, каналы и пользователи исключаются. Если чатов недостаточно, ИИ предложит близкую формулировку. Аккаунт-парсер читает и вступает, сообщения не отправляет.</p></details>
@@ -164,7 +182,22 @@
     <dt>Ключи</dt><dd class="mono">{{ job.keywords }}</dd>
     {% if job.negatives %}<dt>Минус-слова</dt><dd class="mono">{{ job.negatives }}</dd>{% endif %}
     <dt>Найдено</dt><dd>{{ job.found_total }} · сохранено {{ job.saved_total }}</dd>
+    <dt>Активность</dt><dd>Последнее сообщение: {% if job.max_inactive_days %}до {{ job.max_inactive_days }} дней{% else %}без ограничения{% endif %}; за 7 дней: ≥ {{ job.min_recent_messages }} сообщений и ≥ {{ job.min_unique_authors }} авторов в выборке</dd>
+    <dt>Официальные</dt><dd>{{ 'Исключать' if job.exclude_official else 'Оставлять' }} · отметка Telegram или оценка ИИ по описанию и сообщениям</dd>
   </dl>
+  <details class="form-section">
+    <summary>Изменить фильтры этого задания</summary>
+    <form method="post" action="/parser/jobs/{{ job.id }}/filters" class="stack">
+      <div class="grid-3">
+        <label>Последнее сообщение, не старше дней<input name="max_inactive_days" type="number" min="0" max="365" value="{{ job.max_inactive_days }}"></label>
+        <label>Сообщений за 7 дней<input name="min_recent_messages" type="number" min="0" max="200" value="{{ job.min_recent_messages }}"></label>
+        <label>Авторов за 7 дней<input name="min_unique_authors" type="number" min="0" max="200" value="{{ job.min_unique_authors }}"></label>
+      </div>
+      <label>Официальные ресурсы<select name="exclude_official"><option value="true" {{ 'selected' if job.exclude_official }}>Исключать</option><option value="false" {{ 'selected' if not job.exclude_official }}>Оставлять</option></select></label>
+      <p class="muted small">0 отключает отдельный порог. Метрики считаются по текстам людей в выборке. После сохранения запустите задание заново: старые результаты не перепроверяются автоматически.</p>
+      <button class="btn ghost sm" type="submit" {% if state.running and state.job_id == job.id %}disabled{% endif %}>Сохранить фильтры</button>
+    </form>
+  </details>
   {% if rewrites %}
   <p class="section-label">Переформулировки ИИ</p>
   <div class="chips">
@@ -197,7 +230,7 @@
     <table class="table">
       <thead>
         <tr>
-          <th aria-label="Выбор чата"></th><th>Чат</th><th>Язык</th><th>Тема</th><th>Балл</th><th>Участники</th><th>Статус</th><th></th>
+          <th aria-label="Выбор чата"></th><th>Чат</th><th>Язык</th><th>Тема</th><th>Балл</th><th>Участники</th><th>Активность</th><th>Статус</th>
         </tr>
       </thead>
       <tbody>
@@ -220,6 +253,7 @@
             {% if chat.reason %}<small class="muted">{{ chat.reason }}</small>{% endif %}
           </td>
           <td class="mono faint">{{ chat.members }}</td>
+          <td class="small"><div>{{ chat.last_activity_at|dt }}</div><small class="muted">{{ chat.recent_messages }} сообщений · {{ chat.unique_authors }} авторов за 7 дн. в выборке</small></td>
           <td>{{ chip(chat.status) }}</td>
         </tr>
       {% else %}

@@ -179,6 +179,26 @@ def _migrate_schema() -> None:
         },
     )
 
+    _add_columns(
+        tables,
+        "parse_jobs",
+        {
+            "max_inactive_days": "INTEGER NOT NULL DEFAULT 7",
+            "min_recent_messages": "INTEGER NOT NULL DEFAULT 5",
+            "min_unique_authors": "INTEGER NOT NULL DEFAULT 3",
+            "exclude_official": "BOOLEAN NOT NULL DEFAULT 1",
+        },
+    )
+    _add_columns(
+        tables,
+        "parsed_chats",
+        {
+            "last_activity_at": "DATETIME",
+            "recent_messages": "INTEGER NOT NULL DEFAULT 0",
+            "unique_authors": "INTEGER NOT NULL DEFAULT 0",
+        },
+    )
+
     _retire_lead_checks(tables)
 
     if "enrollments" not in tables:

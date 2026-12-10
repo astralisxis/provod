@@ -1887,6 +1887,10 @@ def parser_job_create(
     max_rewrites: int = Form(3),
     search_limit: int = Form(40),
     sample_size: int = Form(60),
+    max_inactive_days: int = Form(7),
+    min_recent_messages: int = Form(5),
+    min_unique_authors: int = Form(3),
+    exclude_official: bool = Form(True),
 ):
     words = parser.parse_keywords(keywords)
     if not words:
@@ -1902,12 +1906,39 @@ def parser_job_create(
             max_rewrites=max(0, min(10, max_rewrites)),
             search_limit=max(5, min(100, search_limit)),
             sample_size=max(5, min(200, sample_size)),
+            max_inactive_days=max(0, min(365, max_inactive_days)),
+            min_recent_messages=max(0, min(200, min_recent_messages)),
+            min_unique_authors=max(0, min(200, min_unique_authors)),
+            exclude_official=exclude_official,
             status=PARSE_DRAFT,
         )
         db.add(job)
         db.commit()
         job_id = job.id
     return go(f"/parser?job_id={job_id}&ok={quote('Задание создано')}")
+
+
+@protected.post("/parser/jobs/{job_id}/filters")
+def parser_job_filters(
+    job_id: int,
+    max_inactive_days: int = Form(7),
+    min_recent_messages: int = Form(5),
+    min_unique_authors: int = Form(3),
+    exclude_official: bool = Form(True),
+):
+    back = f"/parser?job_id={job_id}"
+    if parser.state.running and parser.state.job_id == job_id:
+        return _back_with_err(back, "Сначала остановите задание")
+    with SessionLocal() as db:
+        job = db.get(ParseJob, job_id)
+        if job is None:
+            return _back_with_err("/parser", "Задание не найдено")
+        job.max_inactive_days = max(0, min(365, max_inactive_days))
+        job.min_recent_messages = max(0, min(200, min_recent_messages))
+        job.min_unique_authors = max(0, min(200, min_unique_authors))
+        job.exclude_official = exclude_official
+        db.commit()
+    return _back_with_ok(back, "Фильтры сохранены. Запустите задание для повторной проверки чатов")
 
 
 @protected.post("/parser/jobs/{job_id}/run")
