@@ -145,7 +145,18 @@ def _migrate_schema() -> None:
         {
             "tg_message_id": "BIGINT",
             "template_id": "INTEGER",
+            "ai_context": "TEXT",
         },
+    )
+    _add_columns(
+        tables,
+        "templates",
+        {"ai_context": "TEXT"},
+    )
+    _add_columns(
+        tables,
+        "group_send_log",
+        {"ai_context": "TEXT"},
     )
     _add_columns(
         tables,
@@ -166,6 +177,7 @@ def _migrate_schema() -> None:
             "last_ai_at": "DATETIME",
             "template_id": "INTEGER",
             "template_body": "TEXT",
+            "template_ai_context": "TEXT",
             "template_lang": "VARCHAR(16)",
         },
     )

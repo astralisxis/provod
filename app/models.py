@@ -236,6 +236,9 @@ class Template(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     body: Mapped[str] = mapped_column(Text)
+    # Пояснение владельца для ИИ: смысл оффера и факты, которые не помещаются
+    # в короткий текст сообщения.
+    ai_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -327,6 +330,7 @@ class OutboundMessage(Base):
     template_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     step_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     body: Mapped[str] = mapped_column(Text)
+    ai_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="sent", index=True)
     tg_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -390,6 +394,7 @@ class DialogState(Base):
     # Храним и id, и текст на момент отправки — шаблон могли отредактировать.
     template_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     template_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    template_ai_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     template_lang: Mapped[str | None] = mapped_column(String(16), nullable=True)
     last_ai_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -564,6 +569,7 @@ class GroupSendLog(Base):
     account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     lang: Mapped[str | None] = mapped_column(String(16), nullable=True)
     body: Mapped[str] = mapped_column(Text, default="")
+    ai_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

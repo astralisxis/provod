@@ -28,6 +28,9 @@
 </label>
 <label>Базовый текст<textarea name="body" rows="4" data-char-count required>{{ item.body }}</textarea>
 </label>
+<label>Контекст для ИИ<textarea name="ai_context" rows="3" maxlength="4000" placeholder="Например: это обмен USDT за наличные; 0,48 USDT предлагается за 1 USD. Текущий курс всегда подтверждает оператор.">{{ item.ai_context or '' }}</textarea>
+<span class="section-note">Кратко объясните смысл предложения, единицы курса и важные условия. ИИ увидит этот текст при ответе.</span>
+</label>
 <div class="actions">
 <button class="btn primary sm" type="submit">Сохранить</button>
 <button class="btn ghost sm" type="button" data-copy="{{ item.body }}">Копировать текст</button>
@@ -76,6 +79,9 @@
 <label>Название<input name="name" placeholder="Первый контакт" required>
 </label>
 <label>Текст<textarea name="body" rows="7" data-char-count required>Здравствуйте! Пишу по делу — подскажите, актуально ли ещё направление?</textarea>
+</label>
+<label>Контекст для ИИ<textarea name="ai_context" rows="4" maxlength="4000" placeholder="Например: это обмен USDT за наличные; 0,48 USDT предлагается за 1 USD. Текущий курс всегда подтверждает оператор."></textarea>
+<span class="section-note">Кратко объясните смысл предложения, единицы курса и важные условия. ИИ увидит этот текст при ответе.</span>
 </label>
 <button class="btn primary" type="submit">Создать</button>
 </form>

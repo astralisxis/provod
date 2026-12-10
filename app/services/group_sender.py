@@ -401,7 +401,10 @@ async def _process_outreach(outreach: GroupOutreach) -> bool:
         log_event("groupsend", f"«{chat.title}»: {message}")
         return False
 
-    _log_send(outreach.id, chat, account_id, GROUP_SEND_SENT, text, chat.lang, None)
+    _log_send(
+        outreach.id, chat, account_id, GROUP_SEND_SENT, text, chat.lang, None,
+        ai_context=template.ai_context,
+    )
     with SessionLocal() as db:
         row = db.get(ParsedChat, chat.id)
         if row is not None:
@@ -429,6 +432,8 @@ def _log_send(
     body: str,
     lang: str | None,
     error: str | None,
+    *,
+    ai_context: str | None = None,
 ) -> None:
     with SessionLocal() as db:
         db.add(
@@ -439,6 +444,7 @@ def _log_send(
                 account_id=account_id,
                 lang=lang,
                 body=(body or "")[:4000],
+                ai_context=(ai_context or "")[:4000] or None,
                 status=status,
                 error=(error or "")[:400] or None,
             )

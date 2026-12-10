@@ -2517,15 +2517,25 @@ def templates_page(request: Request):
 def template_create(
     name: str = Form(...),
     body: str = Form(...),
+    ai_context: str = Form(""),
 ):
     with SessionLocal() as db:
-        db.add(Template(name=name.strip()[:120] or "Шаблон", body=body.strip()))
+        db.add(Template(
+            name=name.strip()[:120] or "Шаблон",
+            body=body.strip(),
+            ai_context=ai_context.strip()[:4000] or None,
+        ))
         db.commit()
     return go("/templates?ok=Шаблон создан")
 
 
 @protected.post("/templates/{template_id}/update")
-def template_update(template_id: int, name: str = Form(...), body: str = Form(...)):
+def template_update(
+    template_id: int,
+    name: str = Form(...),
+    body: str = Form(...),
+    ai_context: str = Form(""),
+):
     with SessionLocal() as db:
         item = db.get(Template, template_id)
         if item is None:
@@ -2538,6 +2548,7 @@ def template_update(template_id: int, name: str = Form(...), body: str = Form(..
                 TemplateVersion.source == "auto",
             ).delete(synchronize_session=False)
         item.body = text
+        item.ai_context = ai_context.strip()[:4000] or None
         db.commit()
     return go("/templates?ok=Шаблон сохранён")
 

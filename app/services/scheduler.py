@@ -299,6 +299,7 @@ class Scheduler:
                     template_id=template.id,
                     step_position=step_position,
                     body=body,
+                    ai_context=(template.ai_context or "")[:4000] or None,
                     status="sent",
                     tg_message_id=tg_message_id,
                     sent_at=now,

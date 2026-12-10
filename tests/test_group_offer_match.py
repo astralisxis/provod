@@ -80,12 +80,13 @@ def _add_offer(
     sent_at=None,
     status=GROUP_SEND_SENT,
     with_template=True,
+    ai_context=None,
 ):
     with SessionLocal() as db:
         template_id = None
         outreach_id = None
         if with_template:
-            template = Template(name="Offer", body="Текущий шаблон")
+            template = Template(name="Offer", body="Текущий шаблон", ai_context=ai_context)
             db.add(template)
             db.flush()
             template_id = template.id
@@ -110,6 +111,7 @@ def _add_offer(
             account_id=account_id,
             lang="ru",
             body=body,
+            ai_context=ai_context,
             status=status,
             created_at=sent_at or utcnow(),
         )
@@ -149,7 +151,7 @@ def test_returns_latest_successful_offer_from_mutual_group(monkeypatch):
     _add_offer(101, body="Первое предложение", access_hash=1010, sent_at=older)
     latest_id = _add_offer(
         101, body="Последнее объявление", title="Крипто-барахолка",
-        access_hash=1010, sent_at=utcnow(),
+        access_hash=1010, sent_at=utcnow(), ai_context="Курс указан за один доллар",
     )
     _add_offer(202, body="Другой оффер", access_hash=2020, sent_at=utcnow() - timedelta(minutes=2))
     _add_offer(303, body="Другой аккаунт", access_hash=3030, account_id=8)
@@ -168,6 +170,7 @@ def test_returns_latest_successful_offer_from_mutual_group(monkeypatch):
     assert result["chat_id"] == 101
     assert result["chat_title"] == "Крипто-барахолка"
     assert result["body"] == "Последнее объявление"
+    assert result["ai_context"] == "Курс указан за один доллар"
     assert result["lang"] == "ru"
     assert result["template_id"] is not None
     assert result["outreach_id"] is not None

@@ -55,12 +55,13 @@ def test_template_edit_invalidates_generated_translations_only(client):
     template_id = _template_with_versions()
     response = client.post(
         f"/templates/{template_id}/update",
-        data={"name": "New offer", "body": "The new offer"},
+        data={"name": "New offer", "body": "The new offer", "ai_context": "Exchange USDT; rate is per USD"},
     )
     assert response.status_code == 303
     with SessionLocal() as db:
         template = db.get(Template, template_id)
         assert template.body == "The new offer"
+        assert template.ai_context == "Exchange USDT; rate is per USD"
         assert group_sender.body_for_lang(template, "de", False) == ("", "missing")
         assert group_sender.body_for_lang(template, "es", False) == ("Manual translation", "manual")
 
@@ -74,6 +75,21 @@ def test_template_rename_keeps_generated_translations(client):
     assert response.status_code == 303
     with SessionLocal() as db:
         assert len(list(db.scalars(select(TemplateVersion)))) == 2
+
+
+def test_template_create_saves_ai_context(client):
+    response = client.post(
+        "/templates",
+        data={
+            "name": "Exchange",
+            "body": "Продам USDT 0.48-1$",
+            "ai_context": "Это 0.48 USDT за 1 USD, а не диапазон.",
+        },
+    )
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        template = db.scalar(select(Template).where(Template.name == "Exchange"))
+        assert template.ai_context == "Это 0.48 USDT за 1 USD, а не диапазон."
 
 
 @pytest.mark.parametrize("action", ["mark", "delete", "join"])
