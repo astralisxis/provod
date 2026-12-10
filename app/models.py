@@ -214,6 +214,8 @@ class Lead(Base):
     # лида обзаводится ником и внутренним id, без всякой сверки номеров.
     tg_user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     tg_access_hash: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Telegram access_hash действителен только для получившего его аккаунта.
+    tg_access_account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tg_username: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

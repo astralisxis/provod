@@ -955,6 +955,13 @@ class TelegramManager:
         input_chat: Any = None,
         msg_id: int | None = None,
     ) -> None:
+        # Личные сообщения ботов и служебного аккаунта Telegram не являются
+        # лидами (в том числе сообщения с кодами входа).
+        if sender_id <= 0 or sender_id == 777000 or (
+            sender is not None
+            and (getattr(sender, "bot", False) or getattr(sender, "is_self", False))
+        ):
+            return
         configured_words = get_setting("stop_words")
         if configured_words is not None:
             stop_words = [
@@ -966,20 +973,22 @@ class TelegramManager:
             stop_words = settings.stop_word_list
         is_stop = any(word in text.lower() for word in stop_words)
         autopause = get_bool("autopause_on_reply", True)
+        telegram_key = f"tg:{sender_id}"
 
         with SessionLocal() as db:
             lead = db.scalar(select(Lead).where(Lead.tg_user_id == sender_id))
-            if lead is None and phone:
-                lead = db.scalar(select(Lead).where(Lead.phone == phone))
             if lead is None:
-                if not phone:
-                    log.info(
-                        "Входящее от неизвестного Telegram ID %s без номера — пропуск",
-                        sender_id,
-                    )
-                    return
+                lead = db.scalar(select(Lead).where(Lead.phone == telegram_key))
+            phone_lead = None
+            if lead is None and phone:
+                phone_lead = db.scalar(select(Lead).where(Lead.phone == phone))
+                if phone_lead is not None and phone_lead.tg_user_id in (None, sender_id):
+                    lead = phone_lead
+            if lead is None:
                 lead = Lead(
-                    phone=phone,
+                    # Стабильный ключ для существующей схемы и очереди ИИ.
+                    # Это не номер: отправка разрешает его только по Telegram ID.
+                    phone=phone if phone and phone_lead is None else telegram_key,
                     name=pushname or None,
                     source="telegram_in",
                     status=LEAD_IN_WORK,
@@ -996,6 +1005,19 @@ class TelegramManager:
                     lead.status = LEAD_IN_WORK
                 if not lead.name and pushname:
                     lead.name = pushname
+            if (
+                getattr(input_chat, "user_id", None) == sender_id
+                and getattr(input_chat, "access_hash", None) is not None
+            ):
+                lead.tg_access_hash = input_chat.access_hash
+                lead.tg_access_account_id = runtime.account_id
+            elif (
+                getattr(sender, "id", None) == sender_id
+                and not getattr(sender, "min", False)
+                and getattr(sender, "access_hash", None) is not None
+            ):
+                lead.tg_access_hash = sender.access_hash
+                lead.tg_access_account_id = runtime.account_id
             lead_name = lead.name or pushname or phone or str(sender_id)
             lead_id = lead.id
 
@@ -1062,8 +1084,31 @@ class TelegramManager:
                 raise ValueError("Лид не найден")
             user_id = lead.tg_user_id
             access_hash = lead.tg_access_hash
-        if user_id and access_hash is not None:
+            access_account_id = lead.tg_access_account_id
+            username = lead.tg_username
+        # InputPeer из сессии принадлежит именно аккаунту-отправителю.
+        # Скрытый номер не мешает отвечать человеку, который уже написал.
+        if user_id:
+            try:
+                peer = await client.get_input_entity(PeerUser(user_id))
+                if (
+                    getattr(peer, "user_id", None) == user_id
+                    and getattr(peer, "access_hash", None) is not None
+                ):
+                    return peer
+            except Exception:  # noqa: BLE001
+                log.debug("Нет пользователя %s в сессии #%s", user_id, account_id)
+        if user_id and access_hash is not None and access_account_id == account_id:
             return InputPeerUser(user_id, access_hash)
+        if phone.startswith("tg:"):
+            if user_id and username:
+                peer = await self._resolve_peer(
+                    client, {"kind": "user", "username": username}
+                )
+                # Username мог сменить владельца; ответ адресуем только исходному ID.
+                if getattr(peer, "user_id", None) == user_id:
+                    return peer
+            raise ValueError("не удалось получить Telegram-получателя для ответа")
         result = await self._resolve_phone(client, phone)
         if not result.get("exists"):
             raise ValueError(result.get("error") or "not on telegram")
@@ -1072,6 +1117,7 @@ class TelegramManager:
             if lead is not None:
                 lead.tg_user_id = result.get("user_id")
                 lead.tg_access_hash = result.get("access_hash")
+                lead.tg_access_account_id = account_id
                 lead.tg_username = result.get("username") or lead.tg_username
                 db.commit()
                 user_id = lead.tg_user_id

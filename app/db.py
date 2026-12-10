@@ -135,6 +135,7 @@ def _migrate_schema() -> None:
         {
             "tg_user_id": "BIGINT",
             "tg_access_hash": "BIGINT",
+            "tg_access_account_id": "INTEGER",
             "tg_username": "VARCHAR(120)",
         },
     )

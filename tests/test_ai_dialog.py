@@ -882,7 +882,8 @@ def test_template_block_goes_into_prompt():
     assert ai_dialog._template_block(empty) == ""
 
 
-def test_dialog_without_site_starts_from_template(monkeypatch):
+@pytest.mark.parametrize("source", ["test", "telegram_in"])
+def test_dialog_without_site_starts_from_template(monkeypatch, source):
     """Лид ответил на шаблон, сайта нет — диалог всё равно начинается."""
     lead_id = _seed()
     sent: list[str] = []
@@ -904,6 +905,7 @@ def test_dialog_without_site_starts_from_template(monkeypatch):
     monkeypatch.setattr(ai_dialog, "_handle_negotiation", fake_negotiation)
 
     with SessionLocal() as db:
+        db.get(Lead, lead_id).source = source
         db.add(
             OutboundMessage(
                 lead_id=lead_id,
@@ -919,6 +921,45 @@ def test_dialog_without_site_starts_from_template(monkeypatch):
     assert state.stage == DIALOG_NEGOTIATING
     assert state.card_json
     assert sent == ["Да, интересно. Расскажите про условия."]
+
+
+@pytest.mark.parametrize("phone", [PHONE, "tg:8646306185"])
+@pytest.mark.parametrize("text", ["Здравствуйте, интересуют условия", "Вот ссылка example.com"])
+def test_new_incoming_without_campaign_context_goes_to_operator(monkeypatch, phone, text):
+    with SessionLocal() as db:
+        lead = Lead(
+            phone=phone,
+            name="Иван",
+            source="telegram_in",
+            tg_user_id=8646306185,
+        )
+        db.add(lead)
+        db.commit()
+        lead_id = lead.id
+
+    handoffs: list[tuple[int, str]] = []
+
+    async def unexpected_legacy_call(*_args, **_kwargs):
+        pytest.fail("Новое входящее без оффера попало в старый сценарий магазина")
+
+    monkeypatch.setattr(ai_dialog, "_ask_for_site", unexpected_legacy_call)
+    monkeypatch.setattr(site_reader, "read_site", unexpected_legacy_call)
+    monkeypatch.setattr(ai_dialog, "_send", unexpected_legacy_call)
+    monkeypatch.setattr(
+        ai_dialog,
+        "_notify_handoff",
+        lambda dialog, reason: handoffs.append((dialog.lead_id, reason)),
+    )
+
+    asyncio.run(ai_dialog.handle_incoming(1, phone, text, "Иван"))
+
+    state = _state(lead_id)
+    assert state.stage == DIALOG_OPERATOR
+    assert state.skip_reason == "входящее без контекста рассылки"
+    assert state.site_attempts == 0
+    assert state.ai_messages == 0
+    assert json.loads(state.transcript_json) == [{"role": "lead", "text": text}]
+    assert handoffs == [(lead_id, "входящее без контекста рассылки")]
 
 
 def test_template_card_carries_template_text():

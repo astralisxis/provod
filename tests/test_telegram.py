@@ -263,6 +263,7 @@ def test_ensure_peer_stores_identity_after_first_send(monkeypatch):
         lead = db.scalar(select_lead("+79990000010"))
         assert lead.tg_user_id == 4242
         assert lead.tg_access_hash == 8484
+        assert lead.tg_access_account_id == 1
         assert lead.tg_username == "seller"
 
 
@@ -273,3 +274,95 @@ def select_lead(phone: str):
 
 def test_mask_proxy_hides_credentials_even_with_invalid_port():
     assert mask_proxy("socks5://secret:password@localhost:invalid") == "<некорректный прокси>"
+
+
+def test_hidden_phone_incoming_can_receive_reply(monkeypatch):
+    from app.services import ai_dialog
+    from telethon.tl.types import InputPeerUser
+
+    sent = []
+
+    class Client:
+        def is_connected(self):
+            return True
+
+        async def get_input_entity(self, peer):
+            raise ValueError("not cached")
+
+        async def send_message(self, peer, text, **kwargs):
+            sent.append((peer.user_id, peer.access_hash, text))
+            return SimpleNamespace(id=27)
+
+    async def fail_phone(*args):
+        pytest.fail("Telegram ID нельзя искать как номер телефона")
+
+    runtime = AccountRuntime(account_id=1, status="connected", client=Client())
+    monkeypatch.setattr(manager, "runtime", lambda account_id: runtime)
+    monkeypatch.setattr(manager, "_resolve_phone", fail_phone)
+    monkeypatch.setattr(ai_dialog, "schedule", lambda *args, **kwargs: None)
+
+    async def scenario():
+        await manager._handle_incoming(
+            runtime, sender_id=8646306185, phone=None, text="Уточните условия",
+            pushname="Иван", username=None, input_chat=InputPeerUser(8646306185, 9876),
+        )
+        return await manager.send_text(1, "tg:8646306185", "Здравствуйте!")
+
+    assert asyncio.run(scenario()) == 27
+    assert sent == [(8646306185, 9876, "Здравствуйте!")]
+
+
+def test_ensure_peer_uses_sender_account_session(monkeypatch):
+    from telethon.tl.types import InputPeerUser
+
+    class Client:
+        async def get_input_entity(self, peer):
+            assert peer.user_id == 1001
+            return InputPeerUser(1001, 222)
+
+    with SessionLocal() as db:
+        db.add(Lead(phone="tg:1001", tg_user_id=1001, tg_access_hash=111, tg_access_account_id=2))
+        db.commit()
+    peer = asyncio.run(manager._ensure_peer(Client(), 1, "tg:1001"))
+    assert peer.user_id == 1001
+    assert peer.access_hash == 222
+
+
+def test_hidden_phone_never_uses_other_account_hash_or_phone_resolution(monkeypatch):
+    class Client:
+        async def get_input_entity(self, peer):
+            raise ValueError("not cached")
+
+    async def fail_phone(*args):
+        pytest.fail("Telegram ID нельзя искать как номер телефона")
+
+    monkeypatch.setattr(manager, "_resolve_phone", fail_phone)
+    with SessionLocal() as db:
+        db.add(Lead(phone="tg:1001", tg_user_id=1001, tg_access_hash=111, tg_access_account_id=2))
+        db.commit()
+    with pytest.raises(ValueError, match="Telegram-получателя"):
+        asyncio.run(manager._ensure_peer(Client(), 1, "tg:1001"))
+
+
+@pytest.mark.parametrize("resolved_id", [1001, 2002])
+def test_hidden_phone_username_must_match_original_sender(monkeypatch, resolved_id):
+    from telethon.tl.types import InputPeerUser
+
+    class Client:
+        async def get_input_entity(self, peer):
+            raise ValueError("not cached")
+
+    async def fake_peer(client, peer):
+        assert peer == {"kind": "user", "username": "lead"}
+        return InputPeerUser(resolved_id, 999)
+
+    monkeypatch.setattr(manager, "_resolve_peer", fake_peer)
+    with SessionLocal() as db:
+        db.add(Lead(phone="tg:1001", tg_user_id=1001, tg_username="lead"))
+        db.commit()
+    if resolved_id == 1001:
+        peer = asyncio.run(manager._ensure_peer(Client(), 1, "tg:1001"))
+        assert peer.user_id == 1001
+    else:
+        with pytest.raises(ValueError, match="Telegram-получателя"):
+            asyncio.run(manager._ensure_peer(Client(), 1, "tg:1001"))

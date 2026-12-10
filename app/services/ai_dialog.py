@@ -886,6 +886,16 @@ def compact_log(lead_id: int) -> str:
 # Стадии
 # --------------------------------------------------------------------------- #
 async def _handle_site_stage(dialog: Dialog, text: str) -> None:
+    if not (dialog.opener or "").strip():
+        with SessionLocal() as db:
+            lead = db.get(Lead, dialog.lead_id)
+            incoming_only = lead is not None and lead.source == "telegram_in"
+        if incoming_only:
+            # Человек мог прийти из группы: без личного оффера нельзя
+            # запускать старый сценарий покупателя и требовать сайт магазина.
+            _handoff(dialog, "входящее без контекста рассылки")
+            return
+
     url = site_reader.extract_url(text)
 
     # Лид ответил на шаблон рассылки: сайт не обязателен. Разговор идёт от
