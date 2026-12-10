@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -334,6 +335,27 @@ def test_schedule_uses_edited_text_and_drops_duplicates(monkeypatch):
     asyncio.run(run())
 
     assert calls == ["Да, есть"]
+
+
+def test_schedule_keeps_same_sender_messages_on_different_accounts_separate(monkeypatch):
+    calls = []
+
+    async def fake_handle(account_id, _phone, text, _pushname, **_kwargs):
+        calls.append((account_id, text))
+
+    monkeypatch.setattr(ai_dialog, "handle_incoming", fake_handle)
+    monkeypatch.setattr(ai_dialog.settings, "ai_batch_delay", 0.02)
+
+    async def run():
+        ai_dialog.schedule(1, PHONE, "Вопрос первому аккаунту", "Иван")
+        ai_dialog.schedule(2, PHONE, "Вопрос второму аккаунту", "Иван")
+        await asyncio.sleep(0.06)
+
+    asyncio.run(run())
+    assert sorted(calls) == [
+        (1, "Вопрос первому аккаунту"),
+        (2, "Вопрос второму аккаунту"),
+    ]
 
 
 def test_schedule_skips_deleted_message(monkeypatch):
@@ -828,11 +850,13 @@ def test_handoff_sends_compact_log_to_separate_bot(monkeypatch):
         name="Иван",
         account_id=1,
         stage=DIALOG_OPERATOR,
+        transcript=[{"role": "lead", "text": "Курс актуален?"}],
     )
     ai_dialog._notify_handoff(dialog, "крипту не принимает")
 
     assert log_bot.sent and "Лог #" in log_bot.sent[0]
     assert main_bot.sent and "Нужен оператор" in main_bot.sent[0]
+    assert "Курс актуален?" in log_bot.sent[0]
     # Лог не дублируется в основном боте.
     assert "Товар" not in main_bot.sent[0]
 
@@ -960,6 +984,211 @@ def test_new_incoming_without_campaign_context_goes_to_operator(monkeypatch, pho
     assert state.ai_messages == 0
     assert json.loads(state.transcript_json) == [{"role": "lead", "text": text}]
     assert handoffs == [(lead_id, "входящее без контекста рассылки")]
+
+
+def _group_inbound_lead() -> tuple[int, str]:
+    phone = "tg:8646306186"
+    with SessionLocal() as db:
+        lead = Lead(
+            phone=phone,
+            name="Иван",
+            source="telegram_in",
+            tg_user_id=8646306186,
+            tg_access_hash=987654321,
+            tg_access_account_id=1,
+        )
+        db.add(lead)
+        db.commit()
+        return lead.id, phone
+
+
+def _group_offer_context() -> dict:
+    return {
+        "outreach_id": 73,
+        "chat_id": -100123456,
+        "chat_title": "Обмен USDT",
+        "template_id": 9,
+        "body": "Продам USDT",
+        "lang": "ru",
+    }
+
+
+def test_group_offer_uses_seller_mode_and_saved_snapshot(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    sent: list[str] = []
+    prompts: list[str] = []
+
+    async def fake_find_group_offer(_account_id, _user_id, _access_hash):
+        return _group_offer_context()
+
+    async def fake_send(_account_id, _phone, text):
+        sent.append(text)
+        return True
+
+    async def fake_complete(messages, **_kwargs):
+        prompts.append(messages[0]["content"])
+        return SimpleNamespace(
+            ok=True,
+            as_json=lambda: {
+                "reply": "Какую сумму рассматриваете?",
+                "handoff": False,
+                "reason": "",
+            },
+        )
+
+    monkeypatch.setattr(ai_dialog.manager, "find_group_offer", fake_find_group_offer)
+    monkeypatch.setattr(ai_dialog, "_send", fake_send)
+    monkeypatch.setattr(ai_dialog.ai, "complete", fake_complete)
+
+    asyncio.run(ai_dialog.handle_incoming(1, phone, "Здравствуйте", "Иван"))
+
+    state = _state(lead_id)
+    assert state.dialog_mode == "group_seller"
+    assert state.group_outreach_id == 73
+    assert state.group_chat_id == -100123456
+    assert state.group_title == "Обмен USDT"
+    assert state.template_body == "Продам USDT"
+    assert state.stage == DIALOG_NEGOTIATING
+    assert len(sent) == 1
+    assert "автоматический помощник" in sent[0]
+    assert "курс, цену" in prompts[0]
+    assert "Ты отвечаешь как помощник автора" in prompts[0]
+    transcript = json.loads(state.transcript_json)
+    assert transcript[0] == {"role": "seller", "text": "Продам USDT"}
+    assert transcript[-1]["role"] == "seller"
+
+
+def test_group_offer_rate_question_hands_off_without_inventing_rate(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    sent: list[str] = []
+    ai_calls: list[bool] = []
+    handoffs: list[str] = []
+
+    async def fake_find_group_offer(_account_id, _user_id, _access_hash):
+        return _group_offer_context()
+
+    async def fake_send(_account_id, _phone, text):
+        sent.append(text)
+        return True
+
+    async def fake_complete(*_args, **_kwargs):
+        ai_calls.append(True)
+        return SimpleNamespace(ok=False, as_json=lambda: None)
+
+    monkeypatch.setattr(ai_dialog.manager, "find_group_offer", fake_find_group_offer)
+    monkeypatch.setattr(ai_dialog, "_send", fake_send)
+    monkeypatch.setattr(ai_dialog.ai, "complete", fake_complete)
+    monkeypatch.setattr(
+        ai_dialog,
+        "_notify_handoff",
+        lambda _dialog, reason: handoffs.append(reason),
+    )
+
+    asyncio.run(
+        ai_dialog.handle_incoming(1, phone, "Здравствуйте, курс актуален?", "Иван")
+    )
+
+    state = _state(lead_id)
+    assert state.dialog_mode == "group_seller"
+    assert state.stage == DIALOG_OPERATOR
+    assert ai_calls == []
+    assert "автоматический помощник" in sent[0]
+    assert "оператор" in sent[0].lower()
+    assert not any(char.isdigit() for char in sent[0])
+    assert handoffs == ["нужно подтвердить актуальные условия объявления"]
+
+
+def test_group_offer_persists_after_restart_without_rechecking_membership(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    dialog = ai_dialog._load(lead_id, phone, "Иван", 1, _group_offer_context())
+    ai_dialog._append(dialog, "lead", "Нужны подробности")
+    ai_dialog._persist(dialog)
+    calls = []
+
+    async def unexpected_lookup(*_args):
+        pytest.fail("Сохранённый контекст не должен заменяться новым объявлением")
+
+    async def fake_seller(loaded, text):
+        calls.append((loaded.dialog_mode, loaded.opener, text))
+
+    monkeypatch.setattr(ai_dialog.manager, "find_group_offer", unexpected_lookup)
+    monkeypatch.setattr(ai_dialog, "_handle_group_seller", fake_seller)
+    asyncio.run(ai_dialog.handle_incoming(1, phone, "Нужны подробности", "Иван", resume=True))
+    assert calls == [("group_seller", "Продам USDT", "Нужны подробности")]
+
+
+def test_existing_direct_offer_has_priority_over_common_group(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    with SessionLocal() as db:
+        db.add(OutboundMessage(lead_id=lead_id, account_id=1, body="Хочу купить товар", status="sent"))
+        db.commit()
+
+    async def unexpected_lookup(*_args):
+        pytest.fail("Личный оффер имеет приоритет над общей группой")
+
+    monkeypatch.setattr(ai_dialog.manager, "find_group_offer", unexpected_lookup)
+    assert asyncio.run(ai_dialog._incoming_group_context(lead_id, 1)) is None
+    loaded = ai_dialog._load(lead_id, phone, "Иван", 1)
+    assert loaded.dialog_mode == "buyer"
+    assert loaded.opener == "Хочу купить товар"
+
+
+def test_old_missing_group_context_handoff_can_recover(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    with SessionLocal() as db:
+        db.add(DialogState(
+            lead_id=lead_id, account_id=1, stage=DIALOG_OPERATOR,
+            skip_reason="входящее без контекста рассылки",
+            transcript_json=json.dumps([{"role": "lead", "text": "Здравствуйте"}]),
+        ))
+        db.commit()
+    calls = []
+
+    async def fake_find(*_args):
+        return _group_offer_context()
+
+    async def fake_seller(dialog, text):
+        calls.append((dialog.dialog_mode, text))
+
+    monkeypatch.setattr(ai_dialog.manager, "find_group_offer", fake_find)
+    monkeypatch.setattr(ai_dialog, "_handle_group_seller", fake_seller)
+    asyncio.run(ai_dialog.handle_incoming(1, phone, "Здравствуйте", "Иван"))
+    assert calls == [("group_seller", "Здравствуйте")]
+    assert _state(lead_id).stage == DIALOG_NEGOTIATING
+
+
+def test_group_offer_operator_takeover_during_generation_prevents_send(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    ai_dialog._load(lead_id, phone, "Иван", 1, _group_offer_context())
+
+    async def fake_complete(*_args, **_kwargs):
+        assert ai_dialog.take_dialog(lead_id, 1234)
+        return SimpleNamespace(ok=True, as_json=lambda: {
+            "reply": "Какую сумму рассматриваете?", "handoff": False,
+        })
+
+    async def unexpected_send(*_args):
+        pytest.fail("После передачи оператору ИИ должен молчать")
+
+    monkeypatch.setattr(ai_dialog.ai, "complete", fake_complete)
+    monkeypatch.setattr(ai_dialog, "_send", unexpected_send)
+    asyncio.run(ai_dialog.handle_incoming(1, phone, "Здравствуйте", "Иван"))
+    assert _state(lead_id).operator_chat_id == 1234
+    assert _state(lead_id).ai_messages == 0
+
+
+def test_group_offer_does_not_reply_from_a_different_account(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    ai_dialog._load(lead_id, phone, "Иван", 1, _group_offer_context())
+
+    async def unexpected_call(*_args, **_kwargs):
+        pytest.fail("Входящее на другой аккаунт не должно запускать прежний диалог")
+
+    monkeypatch.setattr(ai_dialog.ai, "complete", unexpected_call)
+    monkeypatch.setattr(ai_dialog, "_send", unexpected_call)
+    asyncio.run(ai_dialog.handle_incoming(2, phone, "Здравствуйте", "Иван"))
+    assert _state(lead_id).account_id == 1
+    assert _state(lead_id).ai_messages == 0
 
 
 def test_template_card_carries_template_text():

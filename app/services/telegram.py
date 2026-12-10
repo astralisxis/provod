@@ -66,6 +66,7 @@ try:  # Telethon импортируется лениво, чтобы панел�
     from telethon.tl.functions.channels import GetFullChannelRequest, JoinChannelRequest
     from telethon.tl.functions.messages import (
         CheckChatInviteRequest,
+        GetCommonChatsRequest,
         ImportChatInviteRequest,
     )
     try:  # В новых слоях резолв переехал в contacts, в старых лежал в messages.
@@ -80,6 +81,7 @@ try:  # Telethon импортируется лениво, чтобы панел�
         InputPeerChat,
         InputPeerUser,
         InputPhoneContact,
+        InputUser,
         PeerUser,
         User,
     )
@@ -99,10 +101,12 @@ except Exception as exc:  # noqa: BLE001
     CheckChatInviteRequest = None  # type: ignore[assignment]
     ImportChatInviteRequest = None  # type: ignore[assignment]
     ResolveUsernameRequest = None  # type: ignore[assignment]
+    GetCommonChatsRequest = None  # type: ignore[assignment]
     InputPeerUser = None  # type: ignore[assignment]
     InputPeerChannel = None  # type: ignore[assignment]
     InputPeerChat = None  # type: ignore[assignment]
     InputPhoneContact = None  # type: ignore[assignment]
+    InputUser = None  # type: ignore[assignment]
     PeerUser = None  # type: ignore[assignment]
     User = None  # type: ignore[assignment]
     Channel = ()  # type: ignore[assignment]
@@ -264,6 +268,11 @@ class TelegramManager:
     def __init__(self) -> None:
         self._runtimes: dict[int, AccountRuntime] = {}
         self._locks: dict[int, asyncio.Lock] = {}
+        self._common_chat_cooldown_until: dict[int, float] = {}
+        self._common_chat_keys: dict[
+            tuple[int, int], tuple[float, frozenset[tuple[str, int]]]
+        ] = {}
+        self._common_chat_locks: dict[int, asyncio.Lock] = {}
 
     # ------------------------------------------------------------------ #
     # Runtime helpers
@@ -633,6 +642,12 @@ class TelegramManager:
     async def _stop_client(
         self, runtime: AccountRuntime, *, logout: bool = False
     ) -> None:
+        self._common_chat_cooldown_until.pop(runtime.account_id, None)
+        self._common_chat_locks.pop(runtime.account_id, None)
+        self._common_chat_keys = {
+            key: value for key, value in self._common_chat_keys.items()
+            if key[0] != runtime.account_id
+        }
         client = runtime.client
         runtime.client = None
         task = runtime.watchdog_task
@@ -1420,6 +1435,185 @@ class TelegramManager:
             "can_write": can_write,
             "joined": not bool(getattr(chat, "left", False)),
         }
+
+    async def find_group_offer(
+        self, account_id: int, user_id: int, access_hash: int | None = None
+    ) -> dict | None:
+        """Находит последнее успешно отправленное предложение в общей группе.
+
+        Проверяет только чаты, в которые именно этот аккаунт успешно отправил
+        сообщение. Список общих чатов берётся у Telegram с пагинацией; членство
+        и принадлежность аккаунту не выводятся из имени или ссылки.
+        """
+        runtime = self.runtime(account_id)
+        client = runtime.client
+        if not user_id or access_hash is None or not runtime.connected or client is None:
+            return None
+        now = time.monotonic()
+        if self._common_chat_cooldown_until.get(account_id, 0.0) > now:
+            return None
+
+        # Снимок логов перед сетевым запросом; соединение БД не держим через await.
+        from ..models import GROUP_SEND_SENT, GroupOutreach, GroupSendLog, ParsedChat
+
+        with SessionLocal() as db:
+            rows = db.execute(
+                select(
+                    GroupSendLog.id.label("log_id"),
+                    GroupSendLog.chat_title,
+                    GroupSendLog.body,
+                    GroupSendLog.lang,
+                    GroupSendLog.outreach_id,
+                    GroupSendLog.created_at,
+                    ParsedChat.chat_id,
+                    ParsedChat.access_hash,
+                    ParsedChat.title,
+                    ParsedChat.username,
+                    GroupOutreach.template_id,
+                )
+                .join(ParsedChat, GroupSendLog.chat_pk == ParsedChat.id)
+                .outerjoin(GroupOutreach, GroupOutreach.id == GroupSendLog.outreach_id)
+                .where(
+                    GroupSendLog.account_id == account_id,
+                    GroupSendLog.status == GROUP_SEND_SENT,
+                    GroupSendLog.body != "",
+                    GroupSendLog.chat_pk.is_not(None),
+                    ParsedChat.chat_id.is_not(None),
+                    ParsedChat.kind.in_(["group", "chat"]),
+                )
+                .order_by(GroupSendLog.created_at.desc(), GroupSendLog.id.desc())
+            ).all()
+
+        # Ключ включает тип peer: ID обычного Chat и Channel могут совпадать.
+        offers: dict[tuple[str, int], dict] = {}
+        for row in rows:
+            if not (row.body or "").strip():
+                continue
+            group_key = (
+                "channel" if row.access_hash is not None or row.username else "chat",
+                abs(int(row.chat_id)),
+            )
+            if group_key in offers:
+                continue
+            offers[group_key] = {
+                "log_id": int(row.log_id),
+                "chat_id": int(row.chat_id),
+                "chat_title": str(row.chat_title or row.title or ""),
+                "body": str(row.body),
+                "lang": str(row.lang) if row.lang else None,
+                "template_id": int(row.template_id) if row.template_id is not None else None,
+                "outreach_id": int(row.outreach_id) if row.outreach_id is not None else None,
+                "sent_at": row.created_at.isoformat() if row.created_at else None,
+            }
+        if not offers:
+            return None
+        if GetCommonChatsRequest is None:
+            log.debug("messages.getCommonChats недоступен для аккаунта #%s", account_id)
+            return None
+
+        common_key = (account_id, int(user_id))
+        now = time.monotonic()
+        self._common_chat_keys = {
+            key: value for key, value in self._common_chat_keys.items()
+            if value[0] > now
+        }
+        cached = self._common_chat_keys.get(common_key)
+        if cached is not None and cached[0] > now:
+            common_keys = cached[1]
+        else:
+            if cached is not None:
+                self._common_chat_keys.pop(common_key, None)
+            lock = self._common_chat_locks.setdefault(account_id, asyncio.Lock())
+            async with lock:
+                # Повторное входящее могло заполнить кэш, пока ждали. Кэшируем
+                # только общие чаты: новый оффер всегда берётся из свежих логов.
+                cached = self._common_chat_keys.get(common_key)
+                if cached is not None and cached[0] > time.monotonic():
+                    common_keys = cached[1]
+                else:
+                    common_keys: set[tuple[str, int]] = set()
+                    max_id = 0
+                    seen_pages: set[int] = set()
+                    returned_count = 0
+                    limit = 100
+                    if self._common_chat_cooldown_until.get(account_id, 0.0) > time.monotonic():
+                        return None
+                    while True:
+                        try:
+                            response = await client(
+                                GetCommonChatsRequest(
+                                    InputUser(int(user_id), int(access_hash)), max_id, limit
+                                )
+                            )
+                        except FloodWaitError as exc:
+                            seconds = max(1, int(getattr(exc, "seconds", 60) or 60))
+                            self._common_chat_cooldown_until[account_id] = time.monotonic() + seconds
+                            log.debug(
+                                "FloodWait общих чатов аккаунта #%s: %s сек.", account_id, seconds
+                            )
+                            return None
+                        except (RPCError, ValueError, TypeError) as exc:
+                            log.debug(
+                                "Не удалось получить общие чаты для #%s: %s", user_id, exc
+                            )
+                            return None
+                        except Exception:  # noqa: BLE001
+                            log.debug(
+                                "Ошибка получения общих чатов для #%s", user_id, exc_info=True
+                            )
+                            return None
+
+                        chats = list(getattr(response, "chats", None) or [])
+                        if not chats:
+                            break
+                        returned_count += len(chats)
+                        page_ids: list[int] = []
+                        for common_chat in chats:
+                            raw_id = getattr(common_chat, "id", None)
+                            if raw_id:
+                                page_ids.append(abs(int(raw_id)))
+                            if any(getattr(common_chat, flag, False) for flag in ("left", "kicked", "deactivated")):
+                                continue
+                            if isinstance(common_chat, Channel):
+                                if (
+                                    getattr(common_chat, "broadcast", False)
+                                    or not getattr(common_chat, "megagroup", False)
+                                ):
+                                    continue
+                                key = ("channel", abs(int(common_chat.id)))
+                            elif isinstance(common_chat, Chat):
+                                key = ("chat", abs(int(common_chat.id)))
+                            else:
+                                continue
+                            common_keys.add(key)
+
+                        if not page_ids:
+                            break
+                        count = getattr(response, "count", None)
+                        if isinstance(count, int) and returned_count >= count:
+                            break
+                        # Опускаем max_id ниже уже просмотренной границы.
+                        next_max = min(page_ids) - 1
+                        if next_max <= 0 or next_max in seen_pages:
+                            break
+                        if max_id and next_max >= max_id:
+                            break
+                        seen_pages.add(next_max)
+                        if len(chats) < limit and not hasattr(response, "count"):
+                            break
+                        max_id = next_max
+                    if runtime.client is not client or not runtime.connected:
+                        return None
+                    if len(self._common_chat_keys) >= 512:
+                        oldest = next(iter(self._common_chat_keys))
+                        self._common_chat_keys.pop(oldest, None)
+                    self._common_chat_keys[common_key] = (
+                        time.monotonic() + 60.0,
+                        frozenset(common_keys),
+                    )
+
+        result = next((offer for key, offer in offers.items() if key in common_keys), None)
+        return dict(result) if result is not None else None
 
     async def search_chats(
         self, account_id: int, query: str, limit: int = 40, *, groups_only: bool = True

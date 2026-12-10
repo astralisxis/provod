@@ -57,6 +57,11 @@ DIALOG_AWAITING_WALLET = "awaiting_wallet"
 DIALOG_OPERATOR = "operator"
 DIALOG_SKIPPED = "skipped"
 
+# Направление диалога: обычная кампания работает как покупатель, а ответы
+# на объявления в группах ведутся от лица продавца.
+DIALOG_MODE_BUYER = "buyer"
+DIALOG_MODE_GROUP_SELLER = "group_seller"
+
 # Прогон парсера: от «черновика» до завершённого обхода.
 PARSE_DRAFT = "draft"
 PARSE_RUNNING = "running"
@@ -351,6 +356,12 @@ class DialogState(Base):
         ForeignKey("leads.id", ondelete="CASCADE"), unique=True, index=True
     )
     account_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    dialog_mode: Mapped[str] = mapped_column(
+        String(20), default=DIALOG_MODE_BUYER, index=True
+    )
+    group_outreach_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    group_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    group_title: Mapped[str | None] = mapped_column(String(300), nullable=True)
     stage: Mapped[str] = mapped_column(
         String(32), default=DIALOG_AWAITING_SITE, index=True
     )

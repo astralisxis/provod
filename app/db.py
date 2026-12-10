@@ -151,6 +151,10 @@ def _migrate_schema() -> None:
         tables,
         "dialog_states",
         {
+            "dialog_mode": "VARCHAR(20) NOT NULL DEFAULT 'buyer'",
+            "group_outreach_id": "INTEGER",
+            "group_chat_id": "BIGINT",
+            "group_title": "VARCHAR(300)",
             "ai_messages": "INTEGER NOT NULL DEFAULT 0",
             "wallet_attempts": "INTEGER NOT NULL DEFAULT 0",
             "ack_nudges": "INTEGER NOT NULL DEFAULT 0",
