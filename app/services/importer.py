@@ -28,6 +28,7 @@ MAX_ROWS = 5000
 class ImportRow:
     phone_raw: str
     name: str = ""
+    note: str = ""
     error: str | None = None
 
 
@@ -41,7 +42,9 @@ class ImportResult:
 
 
 def _decode(raw: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-8", "cp1251", "utf-16"):
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    for encoding in ("utf-8-sig", "utf-8", "cp1251"):
         try:
             return raw.decode(encoding)
         except (UnicodeDecodeError, UnicodeError):
@@ -148,7 +151,7 @@ def parse_rows(rows: list[list[str]]) -> list[ImportRow]:
         if note_idx is not None and note_idx < len(row):
             note = row[note_idx].strip()
 
-        result.append(ImportRow(phone_raw=phone_raw, name=name, error=None if normalize_phone(phone_raw) else "некорректный номер", ))
+        result.append(ImportRow(phone_raw=phone_raw, name=name, note=note, error=None if normalize_phone(phone_raw) else "некорректный номер", ))
 
     return result
 
@@ -156,7 +159,7 @@ def parse_rows(rows: list[list[str]]) -> list[ImportRow]:
 def _save_rows(parsed: list[ImportRow], source: str = "upload") -> ImportResult:
     result = ImportResult(total=len(parsed), rows=parsed)
 
-    candidates: list[tuple[str, str]] = []
+    candidates: list[tuple[str, str, str]] = []
     for row in parsed:
         phone = normalize_phone(row.phone_raw)
         if not phone:
@@ -164,34 +167,34 @@ def _save_rows(parsed: list[ImportRow], source: str = "upload") -> ImportResult:
             row.error = row.error or "некорректный номер"
             continue
         row.error = None
-        candidates.append((phone, row.name))
+        candidates.append((phone, row.name, row.note))
 
     if not candidates:
         return result
 
     seen: set[str] = set()
-    unique: list[tuple[str, str]] = []
-    for phone, name in candidates:
+    unique: list[tuple[str, str, str]] = []
+    for phone, name, note in candidates:
         if phone in seen:
             result.duplicates += 1
             continue
         seen.add(phone)
-        unique.append((phone, name))
+        unique.append((phone, name, note))
 
     existing: set[str] = set()
     with SessionLocal() as db:
         for chunk_start in range(0, len(unique), 500):
-            chunk = [p for p, _ in unique[chunk_start : chunk_start + 500]]
+            chunk = [p for p, _, _ in unique[chunk_start : chunk_start + 500]]
             existing.update(
                 db.scalars(select(Lead.phone).where(Lead.phone.in_(chunk))).all()
             )
 
     with SessionLocal() as db:
-        for phone, name in unique:
+        for phone, name, note in unique:
             if phone in existing:
                 result.duplicates += 1
                 continue
-            db.add(Lead(phone=phone, name=name or None, source=source, status=LEAD_NEW))
+            db.add(Lead(phone=phone, name=name or None, note=note or None, source=source, status=LEAD_NEW))
             result.added += 1
         db.commit()
 

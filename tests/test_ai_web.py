@@ -14,7 +14,10 @@ from app.services.telegram import manager
 
 
 @pytest.fixture(autouse=True)
-def clean_db():
+def clean_db(monkeypatch):
+    # Web pages cache account runtimes. A database reset reuses account IDs,
+    # so a disconnected runtime from another test must not shadow a new account.
+    monkeypatch.setattr(manager, "_runtimes", {})
     init_db()
     with SessionLocal() as db:
         for table in reversed(Base.metadata.sorted_tables):

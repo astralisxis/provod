@@ -4,6 +4,7 @@
 <div class="page-head">
   <div>
     <a class="back" href="/profiles">← Паки</a>
+    <span class="section-kicker">Профиль / #{{ pack.id }}</span>
     <h1>{{ pack.title }}</h1>
     <p class="muted small">Создан {{ pack.created_at|dt('%d.%m.%Y %H:%M') }}{% if pack.applied_at %} · применён {{ pack.applied_at|dt('%d.%m.%Y %H:%M') }}{% endif %}</p>
   </div>
@@ -14,9 +15,15 @@
   {% endif %}
 </div>
 
-<div class="cols">
-  <div class="stack">
-    <section class="card">
+<div class="overview-strip">
+  <div class="metric-inline"><span class="muted">Фото профиля</span><strong>{{ pack.profile_photos|length }}</strong></div>
+  <div class="metric-inline"><span class="muted">Истории</span><strong>{{ pack.story_photos|length }}</strong></div>
+  <div class="metric-inline"><span class="muted">Аккаунт</span><strong>{{ '#' ~ pack.account_id if pack.account_id else 'Не привязан' }}</strong></div>
+  <div class="quick-links"><a href="#profile-data">Данные</a><a href="#profile-ai">ИИ-проверка</a><a href="#profile-apply">Применить</a></div>
+</div>
+<div class="workspace-grid">
+  <div class="workspace-main stack">
+    <section class="card" id="profile-photos">
       <div class="card-head"><h2>Фото профиля</h2><span class="muted">{{ pack.profile_photos|length }} / {{ photo_limit }}</span></div>
       {% if pack.profile_photos %}
       <div class="photo-grid">
@@ -42,7 +49,7 @@
 
     <section class="card">
       <div class="card-head"><h2>Фото для историй</h2><span class="muted">{{ pack.story_photos|length }} / {{ photo_limit }}</span></div>
-      <p class="muted small">Отдельный набор. При публикации истории берётся главное фото (★), иначе первое. Если набора нет — используется последнее фото профиля.</p>
+      <details class="form-section"><summary>Как выбирается фото истории</summary><p class="muted small">Отдельный набор. При публикации истории берётся главное фото (★), иначе первое. Если набора нет — используется последнее фото профиля.</p></details>
       {% if pack.story_photos %}
       <div class="photo-grid">
         {% for photo in pack.story_photos %}
@@ -65,7 +72,7 @@
       </form>
     </section>
 
-    <section class="card">
+    <section class="card" id="profile-data">
       <div class="card-head"><h2>Данные профиля</h2></div>
       <form method="post" action="/profiles/{{ pack.id }}/update" class="stack">
         <label>Название пака<input name="title" value="{{ pack.title }}"></label>
@@ -88,10 +95,10 @@
     </section>
   </div>
 
-  <div class="stack">
-    <section class="card ai-card">
+  <div class="workspace-side stack">
+    <section class="card ai-card" id="profile-ai">
       <div class="card-head"><h2>ИИ-проверка</h2><span class="muted">вручную</span></div>
-      <p class="muted small">ИИ оценит, сочетаются ли фото между собой и с именем/описанием. Профиль не применяется автоматически — решение за вами. Имя и фамилию ИИ придумает, если оставить их пустыми, и проверит предложенный username на занятость через подключённый аккаунт.</p>
+      <p class="muted small">Заполните пустые поля и проверьте, сочетаются ли фото, имя и описание.</p><details class="form-section"><summary>Как работает ИИ</summary><p class="muted small">Имя и фамилия генерируются, если поля пусты. Username проверяется через подключённый аккаунт. Примените готовый профиль отдельным действием.</p></details>
       <div class="actions">
         <form method="post" action="/profiles/{{ pack.id }}/ai-generate"><button class="btn primary" type="submit">Заполнить с ИИ</button></form>
         <form method="post" action="/profiles/{{ pack.id }}/ai-check"><button class="btn ghost" type="submit">Проверить гармонию</button></form>
@@ -107,10 +114,10 @@
         </div>
         {% if pack.ai_issues %}<div class="ai-issues"><span class="muted">Замечания:</span> {{ pack.ai_issues }}</div>{% endif %}
       </div>
-      {% else %}<div class="empty small">Оценки пока нет</div>{% endif %}
+      {% else %}<div class="empty-state small"><span class="muted">Оценки пока нет. Запустите проверку гармонии.</span></div>{% endif %}
     </section>
 
-    <section class="card">
+    <section class="card" id="profile-apply">
       <div class="card-head"><h2>Применить к аккаунту</h2></div>
       {% if pack.profile_photos %}
       <form method="post" action="/profiles/{{ pack.id }}/apply" class="stack" onsubmit="return confirm('Применить пак? Имя, описание, username и фото аккаунта будут заменены.')">
@@ -136,7 +143,7 @@
       <div class="linked-note">Привязан к <a class="link-ish" href="/accounts/{{ linked.id }}">#{{ linked.id }} {{ linked.label }}</a></div>
       {% endif %}
       {% else %}
-      <div class="empty">Сначала добавьте фото профиля — без них применить пак нельзя.</div>
+      <div class="empty-state"><p class="muted">Сначала добавьте фото профиля — без них применить пак нельзя.</p><a class="btn ghost sm" href="#profile-photos">Добавить фото</a></div>
       {% endif %}
     </section>
 

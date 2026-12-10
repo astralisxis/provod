@@ -430,7 +430,7 @@ async def check_balance(
 
     try:
         headers = dict(_HEADERS)
-        if settings.trongrid_api_key:
+        if net == "TRC20" and settings.trongrid_api_key:
             headers["TRON-PRO-API-KEY"] = settings.trongrid_api_key.strip()
         async with httpx.AsyncClient(timeout=timeout, headers=headers) as client:
             if net == "TRC20":

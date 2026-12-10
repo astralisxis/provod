@@ -29,39 +29,10 @@
 </div>
 {% endif %}
 
-<div class="cols">
-  <section class="card">
-    <div class="card-head"><h2>Настройки</h2></div>
-    <form method="post" action="/campaigns/{{ campaign.id }}/update" class="stack">
-      <label>Название<input name="name" value="{{ campaign.name }}" required></label>
-      <div class="grid-2">
-        <label>Лимит в день<input name="daily_limit" type="number" value="{{ campaign.daily_limit }}" min="1" max="1000"></label>
-        <label>Пауза между сообщениями, сек
-          <div class="grid-2 tight">
-            <input name="jitter_min" type="number" value="{{ campaign.jitter_min }}" min="0" placeholder="от">
-            <input name="jitter_max" type="number" value="{{ campaign.jitter_max }}" min="0" placeholder="до">
-          </div>
-        </label>
-      </div>
-      <p class="section-note">Пауза задаёт случайный интервал между сообщениями одного аккаунта. Окна по времени больше нет — отправка идёт сразу после запуска шага.</p>
-      <button class="btn primary" type="submit">Сохранить</button>
-    </form>
-  </section>
-
-  <section class="card">
-    <div class="card-head"><h2>Статистика</h2></div>
-    <dl class="kv">
-      <dt>Отправлено всего</dt><dd>{{ total_sent }}</dd>
-      <dt>Ошибок</dt><dd>{{ total_failed }}</dd>
-      <dt>Сейчас в очереди</dt><dd>{{ queue_count }}</dd>
-      {% for status, count in status_counts.items() %}
-      <dt>{{ labels.get(status, status) }}</dt><dd>{{ count }}</dd>
-      {% endfor %}
-    </dl>
-  </section>
-</div>
-
-<section class="card">
+<div class="overview-strip"><div class="metric-inline"><b>{{ total_sent }}</b><span>отправлено</span></div><div class="metric-inline"><b>{{ queue_count }}</b><span>в очереди</span></div><div class="metric-inline"><b>{{ total_failed }}</b><span>ошибок</span></div><div class="metric-inline"><b>{{ steps|length }}</b><span>шагов</span></div><div class="metric-inline"><b>{{ campaign.daily_limit }}</b><span>лимит в день</span></div></div>
+<nav class="filter-row" aria-label="Разделы рассылки"><a class="filter active" href="#send-steps">Запуск шага</a><a class="filter" href="#edit-steps">Шаблоны</a><a class="filter" href="#send-history">История</a><a class="filter" href="#campaign-settings">Настройки</a></nav>
+<div class="workspace-grid"><div class="workspace-main">
+<section class="card" id="send-steps">
   <div class="card-head"><h2>Запуск шага</h2><span class="muted">нажмите «Отправить» и выберите аудиторию</span></div>
   {% if steps %}
   <div class="steps">
@@ -82,9 +53,8 @@
   </div>
   {% else %}<div class="empty">Шагов пока нет. Добавьте шаблон ниже.</div>{% endif %}
 </section>
-
-<section class="card">
-  <div class="card-head"><h2>Шаги и шаблоны</h2></div>
+<details class="card" id="edit-steps" {{ 'open' if not steps }}>
+  <summary class="card-head"><h2>Шаги и шаблоны</h2><span class="muted small">Настроить →</span></summary>
   {% if steps %}
   <div class="steps">
     {% for step in steps %}
@@ -120,9 +90,8 @@
   </form>
   <p class="muted small">Можно выбрать несколько шаблонов: при отправке они будут чередоваться случайно. Ctrl/Cmd — выбрать несколько.</p>
   {% if not templates_list %}<p class="muted small">Сначала создайте <a href="/templates">шаблон сообщения</a>.</p>{% endif %}
-</section>
-
-<section class="card">
+</details>
+<section class="card" id="send-history">
   <div class="card-head"><h2>Последние отправки</h2></div>
   {% if messages %}
   <div class="table-wrap">
@@ -144,9 +113,8 @@
   </div>
   {% else %}<div class="empty">Отправок ещё не было</div>{% endif %}
 </section>
-
-<section class="card">
-  <div class="card-head"><h2>Последние зачисления</h2><span class="muted">последние 50</span></div>
+<details class="card">
+  <summary class="card-head"><h2>Последние зачисления</h2><span class="muted small">последние 50</span></summary>
   {% if enrollments %}
   <div class="table-wrap">
   <table class="table">
@@ -166,5 +134,35 @@
   </table>
   </div>
   {% else %}<div class="empty">Очередь ещё не запускалась</div>{% endif %}
-</section>
+</details>
+</div><aside class="workspace-side">
+  <section class="card" id="campaign-settings">
+    <div class="card-head"><h2>Настройки</h2></div>
+    <form method="post" action="/campaigns/{{ campaign.id }}/update" class="stack">
+      <label>Название<input name="name" value="{{ campaign.name }}" required></label>
+      <div class="grid-2">
+        <label>Лимит в день<input name="daily_limit" type="number" value="{{ campaign.daily_limit }}" min="1" max="1000"></label>
+        <label>Пауза между сообщениями, сек
+          <div class="grid-2 tight">
+            <input name="jitter_min" type="number" value="{{ campaign.jitter_min }}" min="0" placeholder="от">
+            <input name="jitter_max" type="number" value="{{ campaign.jitter_max }}" min="0" placeholder="до">
+          </div>
+        </label>
+      </div>
+      <p class="section-note">Случайная пауза между сообщениями одного аккаунта. Каждый шаг запускается отдельно.</p>
+      <button class="btn primary" type="submit">Сохранить</button>
+    </form>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Статистика</h2></div>
+    <dl class="kv">
+      <dt>Отправлено всего</dt><dd>{{ total_sent }}</dd>
+      <dt>Ошибок</dt><dd>{{ total_failed }}</dd>
+      <dt>Сейчас в очереди</dt><dd>{{ queue_count }}</dd>
+      {% for status, count in status_counts.items() %}
+      <dt>{{ labels.get(status, status) }}</dt><dd>{{ count }}</dd>
+      {% endfor %}
+    </dl>
+  </section>
+</aside></div>
 {% endblock %}

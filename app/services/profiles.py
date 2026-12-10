@@ -204,7 +204,15 @@ async def apply_pack(
             report["username_error"] = "username уже занят"
 
     profile_paths = ordered_paths(pack, "profile")
-    for path in profile_paths[: max(1, settings.tg_profile_photo_max)]:
+    photo_limit = max(1, settings.tg_profile_photo_max)
+    upload_paths = profile_paths[:photo_limit]
+    if len(profile_paths) > photo_limit and any(
+        bool(photo.is_main) and _photo_kind(photo) == "profile"
+        for photo in (pack.photos or [])
+    ):
+        # Основное фото стоит последним; оно должно попасть и в урезанный набор.
+        upload_paths = profile_paths[: photo_limit - 1] + [profile_paths[-1]]
+    for path in upload_paths:
         try:
             uploaded = await client.upload_file(str(path))
             await client(functions.photos.UploadProfilePhotoRequest(file=uploaded))

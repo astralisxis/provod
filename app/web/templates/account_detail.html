@@ -5,15 +5,22 @@
 <div class="page-head">
   <div>
     <a class="back" href="/accounts">← Аккаунты</a>
+    <span class="section-kicker">Карточка аккаунта</span>
     <h1>#{{ account.id }} {{ account.label }}</h1>
     <p class="muted small">Формат входа: {{ account.session_format or 'code' }}{% if account.imported_at %} · импорт {{ account.imported_at|dt('%d.%m.%Y %H:%M') }}{% endif %}</p>
   </div>
   <div id="acc-status-wrap">{{ chip(account.status) }}</div>
 </div>
 
-<div class="cols">
-  <div class="stack">
-    <section class="card">
+<div class="overview-strip">
+  <div class="metric-inline"><span class="muted">Номер</span><strong class="mono">{{ account.phone or 'Не указан' }}</strong></div>
+  <div class="metric-inline"><span class="muted">Лимит в день</span><strong>{{ account.daily_limit }}</strong></div>
+  <div class="metric-inline"><span class="muted">Рассылок</span><strong>{{ campaigns_count }}</strong></div>
+  <div class="quick-links"><a href="#account-login">Подключение</a><a href="#account-settings">Настройки</a><a href="#account-cleanup">Очистка</a></div>
+</div>
+<div class="workspace-grid">
+  <div class="workspace-main stack">
+    <section class="card" id="account-login">
       <div class="card-head"><h2>Вход в Telegram</h2><span id="status-text" class="muted">{{ labels.get(runtime.status, runtime.status) }}</span></div>
 
       <p class="muted small">Код придёт в Telegram или SMS. Если включена двухфакторная защита, после кода понадобится пароль.</p>
@@ -53,11 +60,11 @@
           <label><input type="checkbox" name="read" value="1" {{ 'checked' if account.read_enabled }}> Отмечать входящие прочитанными</label>
         </div>
         <div class="actions"><button class="btn primary" type="submit">Сохранить поведение</button></div>
-        <p class="muted small">Прочитка ставится с человеческой паузой {{ settings.tg_read_delay_min }}–{{ settings.tg_read_delay_max }} с. Онлайн подтверждается каждые {{ settings.tg_presence_interval }} с.</p>
+        <details class="form-section"><summary>Интервалы поведения</summary><p class="muted small">Прочитка ставится с человеческой паузой {{ settings.tg_read_delay_min }}–{{ settings.tg_read_delay_max }} с. Онлайн подтверждается каждые {{ settings.tg_presence_interval }} с.</p></details>
       </form>
     </section>
 
-    <section class="card">
+    <section class="card" id="account-cleanup">
       <div class="card-head"><h2>Автоочистка</h2><span class="muted">необратимо</span></div>
       <p class="muted small">Удаляет выбранное из аккаунта. Сервисный чат Telegram не трогаем, чтобы не потерять коды входа.</p>
       <form method="post" action="/accounts/{{ account.id }}/cleanup" class="stack">
@@ -95,7 +102,7 @@
     </section>
   </div>
 
-  <div class="stack">
+  <div class="workspace-side stack">
     <section class="card">
       <div class="card-head"><h2>Пак-личность</h2><a class="btn ghost sm" href="/profiles">Все паки</a></div>
       {% if pack %}
@@ -117,11 +124,11 @@
         <button class="btn primary" type="submit">Применить пак заново</button>
       </form>
       {% else %}
-      <div class="empty">Пак не привязан. <a href="/profiles">Создайте пак</a> и примените его к аккаунту.</div>
+      <div class="empty-state"><strong>Пак не привязан</strong><p class="muted">Подготовьте фото и данные профиля для этого аккаунта.</p><a class="btn ghost sm" href="/profiles">Создать пак</a></div>
       {% endif %}
     </section>
 
-    <section class="card">
+    <section class="card" id="account-settings">
       <div class="card-head"><h2>Настройки</h2></div>
       <form method="post" action="/accounts/{{ account.id }}/credentials" class="stack">
         <label>Телефон<input name="phone" value="{{ account.phone or '' }}" placeholder="+79991234567"></label>
@@ -199,8 +206,7 @@
       if (data.status) statusText.textContent = STATUS_LABELS[data.status] || data.status;
       errorText.textContent = data.error || '';
       if (data.status !== initial && data.status !== 'connecting') {
-        if (timer) clearInterval(timer);
-        window.location.reload();
+        if (window.provodPanel?.requestRefresh() && timer) clearInterval(timer);
       }
     } catch (e) { /* ignore */ }
   }
@@ -215,7 +221,7 @@
         if (!res.ok) return;
         const data = await res.json();
         if (data.status && data.status !== lastStatus) {
-          window.location.reload();
+          window.provodPanel?.requestRefresh();
         }
       } catch (e) { /* ignore */ }
     }

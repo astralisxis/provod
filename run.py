@@ -35,8 +35,8 @@ def main() -> None:
         host=args.host or settings.host,
         port=args.port or settings.port,
         reload=args.reload,
-        proxy_headers=True,
-        forwarded_allow_ips="*",
+        proxy_headers=settings.trust_proxy,
+        forwarded_allow_ips="*" if settings.trust_proxy else "",
         log_level="info",
     )
 

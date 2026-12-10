@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Результат импорта · Провод{% endblock %}
+{% block title %}Результат импорта · Провод<div class="action-bar"><a class="btn primary" href="/campaigns">Перейти к рассылкам →</a><span class="muted small">Новые лиды готовы к выбору аудитории.</span></div>
+{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><a class="back" href="/import">← Импорт</a><h1>Результат</h1></div>
-  <a class="btn primary" href="/leads">Перейти к лидам</a>
+  <div><span class="section-kicker">Контактная база / Импорт</span><h1>Результат импорта</h1><p class="muted">{{ filename }} · {{ result.added }} новых контактов</p></div>
+  <div class="actions"><a class="btn ghost" href="/import">Ещё один импорт</a><a class="btn primary" href="/leads">Перейти к лидам →</a></div>
 </div>
 
 <div class="stats-grid">

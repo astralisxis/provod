@@ -4,10 +4,11 @@
 {% block content %}
 <div class="page-head">
   <div>
+    <span class="section-kicker">Источники</span>
     <h1>Парсер чатов</h1>
-    <p class="muted">Поиск тематических групп по ключам, оценка ИИ и отбор</p>
+    <p class="muted">Глобальный поиск групп, оценка и быстрый отбор чатов.</p>
   </div>
-  <div class="head-actions">
+  <div class="head-actions"><a class="btn ghost sm" href="/group-campaigns">Автосендер</a><a class="btn primary sm" href="#new-job">+ Задание</a>
     {% if state.running %}
     <span class="pill live">{{ state.message or 'работает' }}</span>
     <form method="post" action="/parser/stop">
@@ -49,13 +50,13 @@
 </div>
 
 <div class="cols">
-  <section class="card">
-    <div class="card-head"><h2>Новое задание</h2><span class="muted small">ключи через запятую</span></div>
+  <section class="card" id="new-job">
+    <details {{ 'open' if not jobs }}><summary class="card-head"><h2>Новое задание</h2><span class="muted small">Настроить поиск</span></summary>
     <form method="post" action="/parser/jobs" class="stack">
       <div class="grid-2">
         <label>Название<input name="title" placeholder="Например: крипто-обменники" ></label>
         <label>Аккаунт-парсер
-          <select name="account_id">
+          <select name="account_id" required>
             <option value="">— выберите —</option>
             {% for account in accounts %}
             <option value="{{ account.id }}">#{{ account.id }} {{ account.label }}</option>
@@ -88,19 +89,14 @@
       <label>Сколько сообщений читать на чат
         <input name="sample_size" type="number" min="5" max="200" value="60">
       </label>
-      <button class="btn primary" type="submit">Создать задание</button>
-      <p class="section-note">
-        Ключи уходят в <b>глобальный поиск Telegram</b> (<code>messages.SearchGlobal</code>) —
-        ищутся тематические группы по всей сети, а не только те, что уже есть
-        в диалогах аккаунта. Каналы отбрасываются: писать в них нельзя.
-        Если по ключу ничего не нашлось, ИИ предложит близкую формулировку и
-        поиск повторится. Аккаунт-парсер только читает и вступает — сообщения
-        он не отправляет.
-      </p>
+      <button class="btn primary" type="submit" {% if not accounts %}disabled{% endif %}>Создать задание</button>
+      {% if not accounts %}<p class="muted small">Нет аккаунтов для поиска. <a href="/accounts">Подключить Telegram</a></p>{% endif %}
+      <details class="form-section"><summary>Как работает поиск</summary><p class="muted small">Поиск публичных групп по названиям и username в Telegram. Локальные чаты аккаунта, каналы и пользователи исключаются. Если чатов недостаточно, ИИ предложит близкую формулировку. Аккаунт-парсер читает и вступает, сообщения не отправляет.</p></details>
     </form>
+    </details>
   </section>
 
-  <section class="card">
+  <section class="card" id="parser-jobs">
     <div class="card-head"><h2>Задания</h2><span class="muted small">{{ jobs|length }} шт.</span></div>
     {% if jobs %}
     <div class="table-wrap">
@@ -123,7 +119,7 @@
       </tbody>
     </table>
     </div>
-    {% else %}<div class="empty">Заданий ещё нет</div>{% endif %}
+    {% else %}<div class="empty-state"><strong>Заданий ещё нет</strong><p class="muted">Создайте первое задание для поиска тематических групп.</p><a class="btn primary sm" href="#new-job">К форме задания</a></div>{% endif %}
   </section>
 </div>
 
@@ -134,7 +130,7 @@
     <span class="muted small"><span id="progress-phase">{{ state.phase or 'простаивает' }}</span> · <span id="progress-elapsed">{{ state.elapsed }}</span> с</span>
   </div>
   <p class="section-note" style="margin-top:0" id="progress-message">
-    {% if state.running %}{{ state.message or 'работает' }}{% else %}Парсер не запущен. Нажмите «запустить» у задания слева.{% endif %}
+    {% if state.running %}{{ state.message or 'работает' }}{% else %}Парсер не запущен. Нажмите «запустить» в списке заданий.{% endif %}
   </p>
   <div class="stats-grid" style="margin-bottom:0">
     <div class="stat">
@@ -194,13 +190,14 @@
     <a class="filter {{ 'active' if status_filter == 'sent' }}" href="{{ base }}&status=sent">Отправлено ({{ counts.get('sent', 0) }})</a>
   </div>
 
-  <form method="post" action="/parser/chats/mark">
+  <form method="post" action="/parser/chats/mark" data-batch-form="chat_ids">
     <input type="hidden" name="back" value="/parser?job_id={{ job.id }}&status={{ status_filter }}">
+    <div class="data-toolbar"><label class="check-row"><input type="checkbox" data-select-all="chat_ids"> Выбрать все</label><span class="muted small" data-selection-count="chat_ids">0 выбрано</span></div>
     <div class="table-wrap">
     <table class="table">
       <thead>
         <tr>
-          <th></th><th>Чат</th><th>Язык</th><th>Тема</th><th>Балл</th><th>Участники</th><th>Статус</th><th></th>
+          <th aria-label="Выбор чата"></th><th>Чат</th><th>Язык</th><th>Тема</th><th>Балл</th><th>Участники</th><th>Статус</th><th></th>
         </tr>
       </thead>
       <tbody>
@@ -220,12 +217,13 @@
               <span class="track"><span class="fill" style="width: {{ chat.score }}%"></span></span>
               <span class="num">{{ chat.score }}</span>
             </div>
+            {% if chat.reason %}<small class="muted">{{ chat.reason }}</small>{% endif %}
           </td>
           <td class="mono faint">{{ chat.members }}</td>
           <td>{{ chip(chat.status) }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="8"><div class="empty">Чатов пока нет — запустите задание</div></td></tr>
+        <tr><td colspan="8"><div class="empty-state"><strong>Чатов пока нет</strong><p class="muted">Запустите задание и вернитесь к этому списку для отбора.</p></div></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -239,11 +237,8 @@
       <button class="btn danger sm" type="submit" formaction="/parser/chats/delete" formnovalidate>Удалить выбранные</button>
     </div>
     {% endif %}
-  </form>
-
   {% if chats %}
-  <form method="post" action="/parser/chats/join" class="row-form compact" style="margin-top:14px">
-    <input type="hidden" name="back" value="/parser?job_id={{ job.id }}&status={{ status_filter }}">
+  <div class="row-form compact form-section">
     <label>Вступить выбранными чатами с аккаунта
       <select name="account_id">
         <option value="">— аккаунт —</option>
@@ -252,10 +247,11 @@
         {% endfor %}
       </select>
     </label>
-    <button class="btn ghost sm" type="submit">Вступить</button>
-    <span class="section-note" style="margin:0">Отметьте чаты галочками выше — вступление идёт только по ним.</span>
-  </form>
+    <button class="btn ghost sm" type="submit" formaction="/parser/chats/join">Вступить</button>
+    <span class="section-note" style="margin:0">Вступление только в выбранные чаты.</span>
+  </div>
   {% endif %}
+  </form>
 
   {{ pager('/parser?job_id=' ~ job.id ~ '&status=' ~ status_filter, page_number, pages) }}
 </section>
@@ -296,8 +292,7 @@
         });
       }
       if (!data.running) {
-        clearInterval(timer);
-        window.location.reload();
+        if (window.provodPanel?.requestRefresh()) clearInterval(timer);
       }
     } catch (e) { /* сеть мигнула — попробуем на следующем тике */ }
   }, 2500);

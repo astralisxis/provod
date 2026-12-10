@@ -649,7 +649,7 @@ def test_start_creates_running_task(monkeypatch):
     assert parser.state.running is False
     with SessionLocal() as db:
         job = db.get(ParseJob, job_id)
-        assert job.status in {"done", "error"}
+        assert job.status == "done"
         assert job.started_at is not None
 
 
@@ -686,26 +686,33 @@ def test_start_twice_is_rejected_while_running(monkeypatch):
 # Поиск идёт по всему Telegram, а не по диалогам аккаунта
 # --------------------------------------------------------------------------- #
 class _FakeSearchClient:
-    """Отвечает на SearchGlobal: две группы и канал (канал надо отбросить)."""
+    """Метаданные содержат и локальные, и глобальные результаты."""
 
     def __init__(self):
-        self.requests: list[str] = []
+        self.requests = []
 
     def is_connected(self) -> bool:
         return True
 
     async def __call__(self, request):
-        name = type(request).__name__
-        self.requests.append(name)
-        if name == "SearchGlobalRequest":
-            groups = [
-                _fake_chat(11, "Крипта обмен", megagroup=True),
-                _fake_chat(12, "Арбитраж чат", megagroup=True),
-                _fake_chat(13, "Крипта новости", broadcast=True),
-            ]
-            return _fake_result(groups, next_rate=0, message_ids=[1, 2])
-        # contacts.Search не должен быть основным источником.
-        return _fake_result([], next_rate=0, message_ids=[])
+        from types import SimpleNamespace as NS
+        from telethon.tl.types import PeerChannel, PeerUser
+
+        self.requests.append(request)
+        assert type(request).__name__ == "SearchRequest"
+        groups = [
+            _fake_chat(10, "Мой старый чат", megagroup=True),
+            _fake_chat(11, "Крипта обмен", megagroup=True),
+            _fake_chat(12, "Арбитраж чат", megagroup=True),
+            _fake_chat(13, "Крипта новости", broadcast=True),
+            _fake_chat(14, "Посторонние метаданные", megagroup=True),
+        ]
+        return NS(
+            chats=groups,
+            my_results=[PeerChannel(10)],
+            results=[PeerChannel(i) for i in (10, 11, 12, 13, 11)] + [PeerUser(11)],
+            users=[],
+        )
 
 
 def _fake_chat(chat_id: int, title: str, *, megagroup: bool = False, broadcast: bool = False):
@@ -721,16 +728,6 @@ def _fake_chat(chat_id: int, title: str, *, megagroup: bool = False, broadcast: 
         participants_count=500,
         chat=False,
     )
-
-
-def _fake_result(chats, *, next_rate: int, message_ids: list[int]):
-    from types import SimpleNamespace
-
-    messages = [
-        SimpleNamespace(id=mid, peer_id=SimpleNamespace(channel_id=chats[0].id if chats else 0))
-        for mid in message_ids
-    ]
-    return SimpleNamespace(chats=chats, messages=messages, next_rate=next_rate)
 
 
 def _runtime_for(client) -> None:
@@ -765,7 +762,9 @@ def test_search_chats_uses_global_search_and_drops_channels():
 
     results = asyncio.run(manager.search_chats(1, "крипта", limit=40))
 
-    assert "SearchGlobalRequest" in client.requests, "поиск обязан идти по сети"
+    assert len(client.requests) == 1
+    assert client.requests[0].q == "крипта"
+    assert client.requests[0].limit == 40
     ids = {row["chat_id"] for row in results}
     assert ids == {11, 12}, f"канал должен быть отброшен, получено {ids}"
     assert all(row["kind"] == "group" for row in results)
@@ -778,3 +777,192 @@ def test_search_chats_returns_empty_for_blank_query():
     _runtime_for(client)
     assert asyncio.run(manager.search_chats(1, "   ")) == []
     assert client.requests == []
+
+def test_search_chats_can_include_global_channels_explicitly():
+    from app.services.telegram import manager
+
+    client = _FakeSearchClient()
+    _runtime_for(client)
+    rows = asyncio.run(manager.search_chats(1, "крипта", groups_only=False))
+    assert {row["chat_id"] for row in rows} == {11, 12, 13}
+
+
+def test_search_failure_is_reported_as_job_error(monkeypatch):
+    account_id = _account()
+    job_id = _job(account_id, max_rewrites=3)
+
+    async def failing(*args, **kwargs):
+        raise RuntimeError("SEARCH_QUERY_EMPTY or network failure")
+
+    monkeypatch.setattr(parser.manager, "search_chats", failing)
+    asyncio.run(parser._run(job_id))
+    with SessionLocal() as db:
+        job = db.get(ParseJob, job_id)
+        assert job.status == "error"
+        assert "network failure" in job.last_error
+        assert not job.rewritten_json
+
+
+def test_rewrites_use_description_negatives_and_progress(monkeypatch):
+    account_id = _account()
+    calls = _fake_search(monkeypatch, {
+        "крипта": [{"chat_id": 81, "title": "Первый", "kind": "group"}],
+        "обмен": [{"chat_id": 82, "title": "Второй", "kind": "group"}],
+    })
+    _fake_eval(monkeypatch, score=10)
+
+    async def rephrase(*args, **kwargs):
+        return "обмен"
+
+    async def about(*args, **kwargs):
+        return {"about": "скам", "members": 100}
+
+    monkeypatch.setattr(chat_eval, "rephrase_query", rephrase)
+    monkeypatch.setattr(parser.manager, "chat_about", about)
+    with SessionLocal() as db:
+        job = ParseJob(title="x", keywords="крипта", negatives="скам",
+                       account_id=account_id, max_rewrites=2)
+        db.add(job)
+        db.commit()
+        job_id = job.id
+    asyncio.run(parser._parse_job(job_id))
+    assert calls == ["крипта", "обмен"]  # повтор ИИ не создаёт ещё один запрос
+    assert parser.state.queries == calls
+    with SessionLocal() as db:
+        rows = db.query(ParsedChat).all()
+        assert len(rows) == 2
+        assert all(row.status == CHAT_REJECTED and "минус" in row.reason for row in rows)
+        job = db.get(ParseJob, job_id)
+        assert job.found_total == 2
+        assert job.saved_total == 0
+
+
+def test_rerun_preserves_operator_approval(monkeypatch):
+    account_id = _account()
+    job_id = _job(account_id, max_rewrites=0)
+    with SessionLocal() as db:
+        db.add(ParsedChat(chat_id=83, title="Старый", status=CHAT_APPROVED))
+        db.commit()
+    _fake_search(monkeypatch, {"крипта": [{"chat_id": 83, "title": "Новый", "kind": "group"}]})
+    _fake_eval(monkeypatch, score=10)
+    asyncio.run(parser._parse_job(job_id))
+    with SessionLocal() as db:
+        row = db.query(ParsedChat).one()
+        assert row.title == "Новый"
+        assert row.status == CHAT_APPROVED
+
+
+def test_stop_before_first_step_finishes_and_blocks_restart(monkeypatch):
+    from contextlib import suppress
+
+    account_id = _account()
+    job_id = _job(account_id)
+    monkeypatch.setattr(parser.manager, "is_connected", lambda _id: True)
+
+    async def scenario():
+        ok, _ = await parser.start(job_id)
+        assert ok
+        task = parser._task
+        parser.stop()
+        ok, _ = await parser.start(job_id)
+        assert not ok
+        with suppress(asyncio.CancelledError):
+            await task
+        assert not parser.state.running
+        assert parser._task is None
+        with SessionLocal() as db:
+            assert db.get(ParseJob, job_id).status == "stopped"
+
+    asyncio.run(scenario())
+
+
+def test_join_chats_runs_in_existing_event_loop(monkeypatch):
+    calls = []
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+
+        async def join(chat_id, account_id):
+            assert asyncio.get_running_loop() is loop
+            calls.append((chat_id, account_id))
+
+        monkeypatch.setattr(parser, "_join_one", join)
+        assert await parser.join_chats([1, 2], 7) == (2, 0, [])
+
+    asyncio.run(scenario())
+    assert calls == [(1, 7), (2, 7)]
+
+
+@pytest.mark.parametrize("resolved_id", [11, 99])
+def test_chat_access_hash_resolves_for_target_account(resolved_id):
+    from app.services.telegram import manager
+
+    class Client(_FakeSearchClient):
+        async def get_entity(self, username):
+            assert username == "@public_group"
+            return _fake_chat(resolved_id, "Группа", megagroup=True)
+
+    _runtime_for(Client())
+    if resolved_id == 11:
+        assert asyncio.run(manager.chat_access_hash(1, 11, "public_group")) == 110
+    else:
+        with pytest.raises(RuntimeError, match="другому чату"):
+            asyncio.run(manager.chat_access_hash(1, 11, "public_group"))
+
+
+def test_join_resolves_hash_for_different_account(monkeypatch):
+    account_id = _account()
+    with SessionLocal() as db:
+        chat = ParsedChat(chat_id=85, title="Чат", username="public_group",
+                          account_id=account_id, access_hash=111)
+        db.add(chat)
+        db.commit()
+        chat_pk = chat.id
+    calls = []
+
+    async def resolve(target_account, chat_id, username):
+        calls.append((target_account, chat_id, username))
+        return 222
+
+    async def join(target_account, chat_id, access_hash):
+        assert access_hash == 222
+
+    monkeypatch.setattr(parser.manager, "chat_access_hash", resolve)
+    monkeypatch.setattr(parser.manager, "join_chat", join)
+    asyncio.run(parser._join_one(chat_pk, 999))
+    assert calls == [(999, 85, "public_group")]
+    with SessionLocal() as db:
+        row = db.get(ParsedChat, chat_pk)
+        assert row.access_hash == 111
+        assert row.joined_by == 999
+
+
+def test_existing_approved_chats_do_not_exhaust_new_chat_target(monkeypatch):
+    account_id = _account()
+    with SessionLocal() as db:
+        db.add(ParsedChat(chat_id=90, title="Одобрен", status=CHAT_APPROVED))
+        db.commit()
+    _fake_search(monkeypatch, {"крипта": [
+        {"chat_id": key, "title": str(key), "kind": "group"} for key in (90, 91)
+    ]})
+    _fake_eval(monkeypatch, score=80)
+    job_id = _job(account_id, target_chats=1, max_rewrites=0)
+    asyncio.run(parser._parse_job(job_id))
+    with SessionLocal() as db:
+        assert db.query(ParsedChat).filter_by(chat_id=91, status=CHAT_PENDING).count() == 1
+        assert db.get(ParseJob, job_id).saved_total == 1
+        assert db.get(ParseJob, job_id).found_total == 2
+
+
+def test_groups_with_banned_messages_are_not_selected(monkeypatch):
+    account_id = _account()
+    _fake_search(monkeypatch, {"крипта": [
+        {"chat_id": 92, "title": "Читать можно", "kind": "group", "can_write": False}
+    ]})
+    _fake_eval(monkeypatch, score=80)
+    job_id = _job(account_id, max_rewrites=0)
+    asyncio.run(parser._parse_job(job_id))
+    with SessionLocal() as db:
+        row = db.query(ParsedChat).one()
+        assert not row.can_write
+        assert row.status == CHAT_REJECTED

@@ -7,7 +7,7 @@
    близкую формулировку и повторяем — до `max_rewrites` раз.
 3. Каждый найденный чат читаем: описание, число участников, свежие сообщения.
 4. ИИ определяет основной язык, тематику и балл пригодности.
-5. В базу пишем только то, что прошло порог и куда технически можно писать.
+5. Сохраняем группы с оценкой; прошедшие порог ждут ручного отбора.
 
 Аккаунт-парсер ничего не отправляет: он ходит по сети, читает и вступает.
 Отдельный аккаунт-отправитель работает уже по сохранённым чатам.
@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -29,6 +30,7 @@ from ..models import (
     CHAT_APPROVED,
     CHAT_PENDING,
     CHAT_REJECTED,
+    CHAT_SENT,
     PARSE_DONE,
     PARSE_ERROR,
     PARSE_RUNNING,
@@ -45,7 +47,6 @@ from .telegram import manager
 log = logging.getLogger("provod.parser")
 
 SLEEP_BETWEEN_CHATS = 1.4
-_JOIN_HINTS = ("channelprivate", "notparticipant", "havenorights")
 
 
 def parse_keywords(raw: str) -> list[str]:
@@ -53,12 +54,12 @@ def parse_keywords(raw: str) -> list[str]:
     parts = re.split(r"[,;\n]+", raw or "")
     seen: list[str] = []
     for part in parts:
-        value = " ".join(part.split()).strip()
+        value = " ".join(part.split()).strip()[:90]
         if not value:
             continue
         if value.lower() in {item.lower() for item in seen}:
             continue
-        seen.append(value[:90])
+        seen.append(value)
     return seen[:20]
 
 
@@ -179,6 +180,7 @@ async def start(job_id: int) -> tuple[bool, str]:
     state.started = time.monotonic()
     state.touched = state.started
     _task = asyncio.create_task(_run(job_id))
+    _task.add_done_callback(lambda task: _task_finished(task, job_id))
     return True, "Парсер запущен"
 
 
@@ -186,18 +188,19 @@ def stop() -> None:
     """Останавливает прогон. Безопасно вызывать из синхронного маршрута."""
     global _task
     task = _task
-    _task = None
     if task is not None and not task.done():
         loop = task.get_loop()
-        if loop.is_running():
-            # Синхронный маршрут выполняется в отдельном потоке: отмену
-            # задачи нужно передать в цикл событий, а не трогать её напрямую.
-            loop.call_soon_threadsafe(task.cancel)
-        else:
+        try:
+            caller_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            caller_loop = None
+        if caller_loop is loop or not loop.is_running():
             task.cancel()
-    state.running = False
-    state.phase = "stopped"
-    state.message = "Остановлен вручную"
+        else:
+            # Синхронный маршрут работает в отдельном потоке.
+            loop.call_soon_threadsafe(task.cancel)
+        state.phase = "stopping"
+        state.message = "Останавливаю парсер"
 
 
 async def _run(job_id: int) -> None:
@@ -211,10 +214,28 @@ async def _run(job_id: int) -> None:
         _finish(job_id, PARSE_ERROR, f"{type(exc).__name__}: {exc}")
     else:
         _finish(job_id, PARSE_DONE, None)
-    finally:
+
+
+def _task_finished(task: asyncio.Task, job_id: int) -> None:
+    global _task
+    # Отмена до первого шага корутины не попадает в except внутри _run.
+    if task.cancelled():
+        _finish(job_id, PARSE_STOPPED, "остановлен вручную")
+    if _task is task:
+        _task = None
         state.running = False
-        if state.job_id == job_id:
-            state.phase = "idle"
+        state.phase = "stopped" if task.cancelled() else "idle"
+        if task.cancelled():
+            state.message = "Остановлен вручную"
+
+
+async def shutdown() -> None:
+    """Дожидается отмены до отключения Telegram-клиентов."""
+    task = _task
+    stop()
+    if task is not None:
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 def _finish(job_id: int, status: str, error: str | None) -> None:
@@ -224,6 +245,8 @@ def _finish(job_id: int, status: str, error: str | None) -> None:
             return
         job.status = status
         job.finished_at = utcnow()
+        job.found_total = state.found
+        job.saved_total = state.saved
         if error:
             job.last_error = error[:400]
         db.commit()
@@ -253,44 +276,43 @@ async def _parse_job(job_id: int) -> None:
     seen_ids: set[int] = set()
     saved = 0
 
-    while queue and saved < target:
+    state.found = 0
+    state.saved = 0
+    state.queries = []
+    while saved < target:
+        if not queue:
+            if len(rewrites) >= max_rewrites or not tried:
+                break
+            _touch("rewrite", "Добираю чаты по близким запросам")
+            try:
+                alt = await chat_eval.rephrase_query(keyword_blob, tried)
+            except Exception:  # noqa: BLE001
+                log.debug("Переформулировка упала", exc_info=True)
+                break
+            alt = " ".join((alt or "").split())[:90]
+            if not alt or alt.casefold() in {item.casefold() for item in tried}:
+                break
+            rewrites.append({"from": keyword_blob, "to": alt})
+            queue.append(alt)
+            _save_rewrites(job_id, rewrites)
+            log_event("parser", f"ИИ подобрал запрос «{alt}»")
+
         query = queue.pop(0)
         tried.append(query)
         state.queries = list(tried)
-        _touch("search", f"Ищу «{query}»")
-
-        try:
-            found = await manager.search_chats(account_id, query, limit=search_limit)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Поиск «%s» не удался: %s", query, exc)
-            found = []
+        _touch("search", f"Ищу публичные группы: «{query}»")
+        # Ошибки сети/API должны отображаться как ошибка задания, а не
+        # как успешный прогон с пустой выдачей и затратами на переформулировки.
+        found = await manager.search_chats(account_id, query, limit=search_limit)
         _touch(message=f"По «{query}» найдено чатов: {len(found)}")
-
-        if not found and max_rewrites > len(rewrites):
-            _touch("rewrite", f"По «{query}» пусто — ИИ подбирает близкий запрос")
-            try:
-                alt = await chat_eval.rephrase_query(
-                    keyword_blob, tried, notes=f"пусто по «{query}»"
-                )
-            except Exception:  # noqa: BLE001
-                log.debug("Переформулировка упала", exc_info=True)
-                alt = None
-            if alt:
-                rewrites.append({"from": query, "to": alt})
-                queue.append(alt)
-                _save_rewrites(job_id, rewrites)
-                log_event("parser", f"ИИ переформулировал «{query}» → «{alt}»")
-            continue
 
         for item in found:
             if saved >= target:
                 break
             chat_key = item.get("chat_id")
-            if chat_key is not None:
-                if int(chat_key) in seen_ids:
-                    continue
-                seen_ids.add(int(chat_key))
-            state.found += 1
+            if chat_key is None or int(chat_key) in seen_ids:
+                continue
+            seen_ids.add(int(chat_key))
 
             title = (item.get("title") or "").strip()
 
@@ -300,7 +322,9 @@ async def _parse_job(job_id: int) -> None:
                 _touch("read", f"Пропускаю канал «{title}»")
                 continue
 
-            _touch("read", f"Читаю «{title}» ({state.found} из {len(found)} в этой выдаче)")
+            state.found += 1
+            _save_progress(job_id)
+            _touch("read", f"Читаю «{title}» · проверено {state.found}")
 
             about = (item.get("about") or "").strip() or None
             if not about:
@@ -352,78 +376,26 @@ async def _parse_job(job_id: int) -> None:
                 verdict["reason"] = (verdict.get("reason") or "") + f" · чтение: {read_error}"
 
             score = int(verdict.get("score") or 0)
-            can_write = (item.get("kind") or "group") != "channel"
+            can_write = (item.get("kind") or "group") != "channel" and item.get("can_write", True)
             status = CHAT_PENDING if score >= min_score and can_write else CHAT_REJECTED
-            _save_chat(
+            effective_status = _save_chat(
                 job_id, account_id, item, about, members, query, verdict, status=status
             )
-            if status == CHAT_PENDING:
+            if effective_status == CHAT_PENDING:
                 saved += 1
                 state.saved = saved
+            _save_progress(job_id)
 
             await asyncio.sleep(SLEEP_BETWEEN_CHATS)
 
-    # Если ключи кончились, а ИИ ещё не исчерпал переформулировки, добираем.
-    while saved < target and len(rewrites) < max_rewrites and tried:
-        _touch("rewrite", "Добираю чаты по близким запросам")
-        try:
-            alt = await chat_eval.rephrase_query(
-                keyword_blob, tried + [item["to"] for item in rewrites]
-            )
-        except Exception:  # noqa: BLE001
-            break
-        if not alt:
-            break
-        rewrites.append({"from": keyword_blob, "to": alt})
-        _save_rewrites(job_id, rewrites)
-        tried.append(alt)
-        try:
-            found = await manager.search_chats(account_id, alt, limit=search_limit)
-        except Exception:  # noqa: BLE001
-            break
-        for item in found:
-            if saved >= target:
-                break
-            key = item.get("chat_id")
-            if key is not None:
-                if int(key) in seen_ids:
-                    continue
-                seen_ids.add(int(key))
-            title = (item.get("title") or "").strip()
-            if (item.get("kind") or "group") == "channel":
-                continue
-            _touch("read", f"Читаю «{title}»")
-            about = (item.get("about") or "").strip() or None
-            try:
-                messages = await manager.chat_messages(
-                    account_id, int(item.get("chat_id") or 0), item.get("access_hash"),
-                    limit=sample_size,
-                )
-            except Exception:  # noqa: BLE001
-                messages = []
-            try:
-                verdict = await chat_eval.evaluate_chat(
-                    title=title, about=about, messages=messages,
-                    keywords=keyword_blob, min_score=min_score,
-                )
-            except Exception:  # noqa: BLE001
-                continue
-            score = int(verdict.get("score") or 0)
-            can_write = (item.get("kind") or "group") != "channel"
-            status = CHAT_PENDING if score >= min_score and can_write else CHAT_REJECTED
-            _save_chat(
-                job_id, account_id, item, about, int(item.get("members") or 0),
-                alt, verdict, status=status,
-            )
-            if status == CHAT_PENDING:
-                saved += 1
-                state.saved = saved
-            await asyncio.sleep(SLEEP_BETWEEN_CHATS)
+    _save_progress(job_id)
 
+
+def _save_progress(job_id: int) -> None:
     with SessionLocal() as db:
         job = db.get(ParseJob, job_id)
         if job is not None:
-            job.saved_total = saved
+            job.saved_total = state.saved
             job.found_total = state.found
             db.commit()
 
@@ -447,7 +419,7 @@ def _save_chat(
     verdict: dict,
     *,
     status: str,
-) -> None:
+) -> str | None:
     chat_id = item.get("chat_id")
     title = (item.get("title") or "").strip()[:300]
     if chat_id is None:
@@ -470,17 +442,15 @@ def _save_chat(
         row.topic = (verdict.get("topic") or None)
         row.score = int(verdict.get("score") or 0)
         row.reason = (verdict.get("reason") or "")[:400] or None
-        row.can_write = (item.get("kind") or "group") != "channel"
-        row.status = status
+        row.can_write = (item.get("kind") or "group") != "channel" and item.get("can_write", True)
+        # Повторный поиск сохраняет одобрение оператора
+        # и историю уже отправленных сообщений.
+        if existing is None or existing.status not in {CHAT_APPROVED, CHAT_SENT}:
+            row.status = status
         if existing is None:
             db.add(row)
         db.commit()
-        job = db.get(ParseJob, job_id)
-        if job is not None:
-            job.found_total = (
-                db.scalar(select(func.count(ParsedChat.id))) or 0
-            )
-            db.commit()
+        return row.status
 
 
 def counts() -> dict:
@@ -497,8 +467,8 @@ def counts() -> dict:
     return base
 
 
-def join_chats(chat_ids: list[int], account_id: int) -> tuple[int, int, list[str]]:
-    """Вступает в выбранные чаты выбранным аккаунтом (синхронная обёртка)."""
+async def join_chats(chat_ids: list[int], account_id: int) -> tuple[int, int, list[str]]:
+    """Вступает в чаты в том же event loop, где работают Telegram-клиенты."""
     ok = 0
     failed = 0
     errors: list[str] = []
@@ -506,7 +476,7 @@ def join_chats(chat_ids: list[int], account_id: int) -> tuple[int, int, list[str
         return 0, 0, ["Не выбрано ни одного чата"]
     for chat_id in chat_ids:
         try:
-            asyncio.run(_join_one(chat_id, account_id))
+            await _join_one(chat_id, account_id)
         except Exception as exc:  # noqa: BLE001
             failed += 1
             errors.append(f"#{chat_id}: {type(exc).__name__}: {exc}"[:160])
@@ -522,6 +492,10 @@ async def _join_one(chat_pk: int, account_id: int) -> None:
             raise ValueError("чат не найден")
         chat_id = chat.chat_id
         access_hash = chat.access_hash
+        username = chat.username
+        source_account = chat.account_id
+    if username and source_account != account_id:
+        access_hash = await manager.chat_access_hash(account_id, chat_id, username)
     await manager.join_chat(account_id, chat_id, access_hash)
     with SessionLocal() as db:
         chat = db.get(ParsedChat, chat_pk)

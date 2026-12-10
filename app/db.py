@@ -183,6 +183,11 @@ def _migrate_schema() -> None:
 
     if "enrollments" not in tables:
         return
+    _add_columns(
+        tables,
+        "enrollments",
+        {"account_ids_json": "TEXT"},
+    )
     columns = {column["name"] for column in inspector.get_columns("enrollments")}
     if "account_id" in columns:
         return

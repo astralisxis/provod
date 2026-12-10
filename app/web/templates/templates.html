@@ -2,68 +2,104 @@
 {% block title %}Шаблоны · Провод{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Шаблоны сообщений</h1><p class="muted">Базовый текст и версии на других языках</p></div>
+<div>
+<span class="section-kicker">Библиотека контента</span>
+<h1>Шаблоны сообщений</h1>
+<p class="muted">{{ items|length }} шаблонов · базовые тексты и языковые версии</p>
 </div>
-
+<a class="btn ghost" href="/campaigns">Открыть рассылки →</a>
+</div>
+<div class="workspace-grid">
+<div class="workspace-main">
 <section class="card">
-  <div class="card-head"><h2>Новый шаблон</h2></div>
-  <form method="post" action="/templates" class="stack">
-    <label>Название<input name="name" placeholder="Первый контакт" required></label>
-    <label>Текст
-      <textarea name="body" rows="4" required>Здравствуйте! Пишу по делу — подскажите, актуально ли ещё направление?</textarea>
-    </label>
-    <p class="muted small">Переменные: <code>{{ '{{name}}' }}</code>, <code>{{ '{{phone}}' }}</code>, <code>{{ '{{city}}' }}</code>. В автосендере <code>{{ '{{name}}' }}</code> подставляет название чата.</p>
-    <button class="btn primary" type="submit">Создать</button>
-  </form>
+<div class="card-head">
+<h2>Библиотека</h2>
+<span class="pill">{{ items|length }} шт.</span>
+</div>{% if items %}<div class="template-library">{% for item in items %}<details class="template-card" {{ 'open' if loop.first }}>
+<summary class="card-head">
+<div class="grow">
+<span class="section-kicker">#{{ item.id }} · используется: {{ usage.get(item.id, 0) }}</span>
+<h3>{{ item.name }}</h3>
+</div>
+<span class="muted small">Редактировать</span>
+</summary>
+<form method="post" action="/templates/{{ item.id }}/update" class="stack">
+<label>Название<input name="name" value="{{ item.name }}" required>
+</label>
+<label>Базовый текст<textarea name="body" rows="4" data-char-count required>{{ item.body }}</textarea>
+</label>
+<div class="actions">
+<button class="btn primary sm" type="submit">Сохранить</button>
+<button class="btn ghost sm" type="button" data-copy="{{ item.body }}">Копировать текст</button>
+</div>
+</form>
+<details class="help-panel">
+<summary>Версии по языкам{% if versions.get(item.id) %} · {{ versions.get(item.id)|length }}{% endif %}</summary>{% set langs = versions.get(item.id, []) %}{% if langs %}<div class="stack">{% for version in langs %}<div class="form-section">
+<div class="card-head">
+<span class="lang-badge {{ 'high' if version.source == 'manual' else 'mid' }}">{{ version.lang }} · {{ 'ручная' if version.source == 'manual' else 'ИИ' }}</span>
+<button class="btn ghost sm" type="button" data-copy="{{ version.body }}">Копировать</button>
+</div>
+<div class="message-preview">{{ version.body }}</div>
+</div>{% endfor %}</div>{% else %}<p class="section-note">Версий нет — автосендер переведёт базовый текст через ИИ.</p>{% endif %}<form method="post" action="/templates/{{ item.id }}/versions" class="stack form-section">
+<div class="grid-2">
+<label>Язык<input name="lang" placeholder="ru, en, es" required>
+</label>
+<span class="muted small">Пустой текст удаляет версию на указанном языке.</span>
+</div>
+<label>Текст версии<textarea name="body" rows="3" data-char-count placeholder="Оставьте пустым, чтобы удалить версию">
+</textarea>
+</label>
+<button class="btn ghost sm" type="submit">Сохранить версию</button>
+</form>
+<form method="post" action="/templates/{{ item.id }}/translate" class="row-form compact form-section">
+<label>Перевести ИИ на<input name="lang" placeholder="en" required>
+</label>
+<button class="btn ghost sm" type="submit" {% if not ai_ready %}disabled{% endif %}>Перевести</button>{% if not ai_ready %}<span class="section-note">ИИ не настроен</span>{% endif %}</form>
+</details>
+<form method="post" action="/templates/{{ item.id }}/delete" onsubmit="return confirm('Удалить шаблон?')">
+<button class="link danger" type="submit">Удалить шаблон</button>
+</form>
+</details>{% endfor %}</div>{% else %}<div class="empty-state">
+<strong>Шаблонов пока нет</strong>
+<p>Подготовьте первый текст в форме создания. Его можно использовать в личных и групповых рассылках.</p>
+</div>{% endif %}</section>
+</div>
+<aside class="workspace-side">
+<section class="card" id="new-template">
+<div class="card-head">
+<div>
+<span class="section-kicker">Создание</span>
+<h2>Новый шаблон</h2>
+</div>
+</div>
+<form method="post" action="/templates" class="stack">
+<label>Название<input name="name" placeholder="Первый контакт" required>
+</label>
+<label>Текст<textarea name="body" rows="7" data-char-count required>Здравствуйте! Пишу по делу — подскажите, актуально ли ещё направление?</textarea>
+</label>
+<button class="btn primary" type="submit">Создать</button>
+</form>
 </section>
-
 <section class="card">
-  <div class="card-head"><h2>Список</h2><span class="muted small">{{ items|length }} шт.</span></div>
-  {% if items %}
-  <div class="stack">
-    {% for item in items %}
-    <div class="template-card">
-      <form method="post" action="/templates/{{ item.id }}/update" class="stack">
-        <div class="row-form compact">
-          <label class="grow">Название<input name="name" value="{{ item.name }}" required></label>
-          <span class="muted small mono">используется: {{ usage.get(item.id, 0) }}</span>
-        </div>
-        <label>Базовый текст<textarea name="body" rows="4" required>{{ item.body }}</textarea></label>
-        <div class="actions">
-          <button class="btn primary sm" type="submit">Сохранить</button>
-        </div>
-      </form>
-
-      <div class="section-label">Версии по языкам</div>
-      {% set langs = versions.get(item.id, []) %}
-      {% if langs %}
-      <div class="chips" style="margin-bottom:10px">
-        {% for version in langs %}
-        <span class="lang-badge {{ 'high' if version.source == 'manual' else 'mid' }}">{{ version.lang }} · {{ 'ручная' if version.source == 'manual' else 'ИИ' }}</span>
-        {% endfor %}
-      </div>
-      {% else %}
-      <p class="section-note" style="margin-top:0">Версий нет — автосендер переведёт базовый текст через ИИ.</p>
-      {% endif %}
-
-      <form method="post" action="/templates/{{ item.id }}/versions" class="row-form compact">
-        <label>Язык<input name="lang" placeholder="ru, en, es" style="max-width:110px"></label>
-        <label class="grow">Текст версии<textarea name="body" rows="2" placeholder="Оставьте пустым, чтобы удалить версию"></textarea></label>
-        <button class="btn ghost sm" type="submit">Сохранить версию</button>
-      </form>
-
-      <form method="post" action="/templates/{{ item.id }}/translate" class="row-form compact">
-        <label>Перевести ИИ на<input name="lang" placeholder="en" style="max-width:110px"></label>
-        <button class="btn ghost sm" type="submit" {% if not ai_ready %}disabled{% endif %}>Перевести</button>
-        {% if not ai_ready %}<span class="section-note" style="margin:0">ИИ не настроен</span>{% endif %}
-      </form>
-
-      <form method="post" action="/templates/{{ item.id }}/delete" onsubmit="return confirm('Удалить шаблон?')">
-        <button class="btn danger sm">Удалить шаблон</button>
-      </form>
-    </div>
-    {% endfor %}
-  </div>
-  {% else %}<div class="empty">Шаблонов пока нет</div>{% endif %}
+<div class="card-head">
+<h2>Подстановки</h2>
+</div>
+<dl class="kv">
+<dt>
+<code>{{ '{{name}}' }}</code>
+</dt>
+<dd>Имя лида / название чата</dd>
+<dt>
+<code>{{ '{{phone}}' }}</code>
+</dt>
+<dd>Телефон лида</dd>
+<dt>
+<code>{{ '{{city}}' }}</code>
+</dt>
+<dd>Город</dd>
+</dl>
+<p class="section-note">Значения подставляются во время отправки. Языковые версии используются автосендером по группам.</p>
 </section>
+</aside>
+</div>
 {% endblock %}

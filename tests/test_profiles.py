@@ -153,3 +153,74 @@ def test_cleanup_delete_chats_skips_service_and_groups():
     )
     assert count == 2
     assert deleted == [1, "me"]
+
+
+def test_cleanup_leaves_basic_groups_and_channels(monkeypatch):
+    from app.services import cleanup
+
+    deleted = []
+
+    class Client:
+        async def get_dialogs(self, limit=None):
+            return [
+                SimpleNamespace(entity=SimpleNamespace(id=1), is_group=True, is_channel=False),
+                SimpleNamespace(entity=SimpleNamespace(id=2), is_group=False, is_channel=True),
+                SimpleNamespace(entity=SimpleNamespace(id=3), is_group=False, is_channel=False),
+            ]
+
+        async def delete_dialog(self, entity):
+            deleted.append(entity.id)
+
+    async def no_pause():
+        pass
+
+    monkeypatch.setattr(cleanup, "_pause", no_pause)
+    assert asyncio.run(cleanup._leave_groups(Client())) == 2
+    assert deleted == [1, 2]
+
+
+def test_cleanup_bio_is_cleared_without_about_on_user():
+    from app.services.cleanup import _clear_bio
+
+    requests = []
+
+    class Client:
+        async def __call__(self, request):
+            requests.append(request)
+
+    assert asyncio.run(_clear_bio(Client())) == 1
+    assert requests[0].about == ""
+    assert requests[0].first_name is None
+    assert requests[0].last_name is None
+
+
+def test_apply_pack_keeps_main_photo_when_upload_count_is_limited(monkeypatch, tmp_path):
+    from app.services.telegram import manager
+
+    _use_tmp_storage(monkeypatch, tmp_path)
+    monkeypatch.setattr(profiles.settings, "tg_profile_photo_max", 2)
+    photos = [
+        SimpleNamespace(
+            filename=profiles.save_photo(12, f"{index}.jpg", b"\xff\xd8\xff" + b"x" * 50),
+            is_main=index == 3, position=index, id=index,
+        )
+        for index in range(4)
+    ]
+    pack = SimpleNamespace(first_name="Alex", last_name="", bio="", username="",
+                           story_caption="", photos=photos)
+    uploaded = []
+
+    class Client:
+        async def __call__(self, _request):
+            return True
+
+        async def upload_file(self, path):
+            uploaded.append(path)
+            return None
+
+    monkeypatch.setattr(manager, "get_client", lambda _id: Client())
+    report = asyncio.run(profiles.apply_pack(1, pack, post_story=False))
+    assert report["photos"] == 2
+    assert [path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1] for path in uploaded] == [
+        photos[0].filename, photos[3].filename,
+    ]

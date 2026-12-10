@@ -18,6 +18,7 @@ from app.services.telegram import (
     _proxy_dict,
     _split_text,
     check_proxy_url,
+    mask_proxy,
     manager,
 )
 
@@ -269,3 +270,6 @@ def select_lead(phone: str):
     from sqlalchemy import select
 
     return select(Lead).where(Lead.phone == phone)
+
+def test_mask_proxy_hides_credentials_even_with_invalid_port():
+    assert mask_proxy("socks5://secret:password@localhost:invalid") == "<некорректный прокси>"

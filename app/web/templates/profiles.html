@@ -3,12 +3,50 @@
 {% block content %}
 <div class="page-head">
   <div>
+    <span class="section-kicker">Идентичность</span>
     <h1>Паки-личности</h1>
-    <p class="muted">Один человек — один пак: фото профиля, отдельные фото для историй, имя, описание и подпись. ИИ помогает собрать и проверить профиль.</p>
+    <p class="muted">Фото, данные и истории — готовый профиль для вашего аккаунта.</p>
   </div>
   <a class="btn primary" href="#create-pack">+ Пак</a>
 </div>
 
+<div class="overview-strip">
+  <div class="metric-inline"><span class="muted">Паков</span><strong>{{ packs|length }}</strong></div>
+  <div class="metric-inline"><span class="muted">Привязаны</span><strong>{{ packs|selectattr('account_id')|list|length }}</strong></div>
+  <div class="quick-links"><a href="/accounts">Аккаунты Telegram</a><a href="#create-pack">Создать профиль</a></div>
+</div>
+<div class="workspace-grid">
+  <div class="workspace-main">
+    <div class="card-heading"><h2>Библиотека профилей</h2><span class="muted small">{{ packs|length }} шт.</span></div>
+{% if packs %}
+<div class="pack-grid">
+  {% for pack in packs %}
+  <a class="pack-card" href="/profiles/{{ pack.id }}">
+    <div class="pack-cover">
+      {% if pack.profile_photos %}
+      <img src="/media/profiles/{{ pack.profile_photos[0].filename }}" alt="Фото профиля {{ pack.title }}" loading="lazy">
+      {% else %}<div class="pack-cover-empty">Нет фото профиля</div>{% endif %}
+      {% if pack.ai_score is not none %}
+      <span class="score-badge {{ 'good' if pack.ai_score >= 70 else 'mid' if pack.ai_score >= 45 else 'bad' }}">{{ pack.ai_score }}</span>
+      {% endif %}
+    </div>
+    <div class="pack-body">
+      <div class="cell-title">{{ pack.title }}</div>
+      <div class="muted small">{{ pack.first_name or '' }} {{ pack.last_name or '' }}{% if pack.username %} · @{{ pack.username }}{% endif %}</div>
+      <div class="pack-meta">
+        <span class="pill sm">{{ pack.profile_photos|length }} фото</span>
+        {% if pack.story_photos %}<span class="pill sm">{{ pack.story_photos|length }} историй</span>{% endif %}
+        {% if pack.account_id %}<span class="pill sm on">аккаунт #{{ pack.account_id }}</span>{% else %}<span class="pill sm">свободен</span>{% endif %}
+      </div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state"><strong>Паков пока нет</strong><p class="muted">Создайте первый — ИИ сгенерирует username, описание и подпись к истории.</p><a class="btn primary sm" href="#create-pack">Создать первый пак</a></div>
+{% endif %}
+  </div>
+  <aside class="workspace-side">
 <section class="card" id="create-pack">
   <div class="card-head"><h2>Новый пак</h2><span class="muted">до {{ photo_limit }} фото каждого типа</span></div>
   <form method="post" action="/profiles" enctype="multipart/form-data" class="stack">
@@ -41,36 +79,11 @@
     </label>
     <div class="actions">
       <button class="btn primary" type="submit">Создать пак</button>
-      <span class="muted small">После создания откройте пак и нажмите «Заполнить с ИИ» и «Проверить гармонию».</span>
+      <span class="muted small">ИИ-заполнение и проверка доступны после создания.</span>
     </div>
   </form>
 </section>
 
-{% if packs %}
-<div class="pack-grid">
-  {% for pack in packs %}
-  <a class="pack-card" href="/profiles/{{ pack.id }}">
-    <div class="pack-cover">
-      {% if pack.profile_photos %}
-      <img src="/media/profiles/{{ pack.profile_photos[0].filename }}" alt="" loading="lazy">
-      {% else %}<div class="pack-cover-empty">Нет фото профиля</div>{% endif %}
-      {% if pack.ai_score is not none %}
-      <span class="score-badge {{ 'good' if pack.ai_score >= 70 else 'mid' if pack.ai_score >= 45 else 'bad' }}">{{ pack.ai_score }}</span>
-      {% endif %}
-    </div>
-    <div class="pack-body">
-      <div class="cell-title">{{ pack.title }}</div>
-      <div class="muted small">{{ pack.first_name or '' }} {{ pack.last_name or '' }}{% if pack.username %} · @{{ pack.username }}{% endif %}</div>
-      <div class="pack-meta">
-        <span class="pill sm">{{ pack.profile_photos|length }} фото</span>
-        {% if pack.story_photos %}<span class="pill sm">{{ pack.story_photos|length }} историй</span>{% endif %}
-        {% if pack.account_id %}<span class="pill sm on">аккаунт #{{ pack.account_id }}</span>{% else %}<span class="pill sm">свободен</span>{% endif %}
-      </div>
-    </div>
-  </a>
-  {% endfor %}
+  </aside>
 </div>
-{% else %}
-<div class="empty">Паков пока нет. Создайте первый — ИИ сгенерирует username, описание и подпись к истории.</div>
-{% endif %}
 {% endblock %}

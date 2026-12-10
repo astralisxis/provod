@@ -2,24 +2,57 @@
 {% from "_macros.html" import pager %}
 {% block title %}Ответы · Провод{% endblock %}
 {% block content %}
-<div class="page-head"><h1>Ответы лидов</h1><p class="muted">{{ total }} всего</p></div>
-
+<div class="page-head">
+<div>
+<span class="section-kicker">Общение / Входящие</span>
+<h1>Ответы лидов</h1>
+<p class="muted">{{ total }} сообщений · последние сверху</p>
+</div>
+<div class="actions">
+<a class="btn ghost" href="/leads?status=replied">Ответившие лиды</a>
+<a class="btn primary" href="/ai">ИИ-диалоги →</a>
+</div>
+</div>
+<div class="workspace-grid">
+<div class="workspace-main">
 <section class="card">
-  {% if replies %}
-  <ul class="replies">
-    {% for reply in replies %}
-    {% set lead = leads_map.get(reply.lead_id) %}
-    <li>
-      <div class="reply-head">
-        <strong>{{ lead.name if lead and lead.name else (reply.name or reply.phone) }}</strong>
-        <span class="mono muted">{{ reply.phone }}</span>
-        <span class="feed-time">{{ reply.created_at|dt('%d.%m %H:%M') }}</span>
-      </div>
-      <div class="reply-body">{{ reply.text }}</div>
-    </li>
-    {% endfor %}
-  </ul>
-  {{ pager('/replies', page_number, pages) }}
-  {% else %}<div class="empty">Ответов пока нет</div>{% endif %}
+<div class="card-head">
+<h2>Лента входящих</h2>
+<span class="pill">{{ total }} всего</span>
+</div>{% if replies %}<ul class="replies">{% for reply in replies %}{% set lead = leads_map.get(reply.lead_id) %}<li>
+<div class="reply-head">
+<span class="reply-avatar" aria-hidden="true">{{ (lead.name if lead and lead.name else (reply.name or 'Т'))[:1]|upper }}</span>
+<div class="grow">
+<strong>{{ lead.name if lead and lead.name else (reply.name or reply.phone) }}</strong>
+<a class="mono muted small" href="/leads?q={{ reply.phone|urlencode }}">{{ reply.phone }}</a>
+</div>
+<time class="feed-time">{{ reply.created_at|dt('%d.%m %H:%M') }}</time>
+<button class="btn ghost sm" type="button" data-copy="{{ reply.text }}" aria-label="Копировать ответ">Копировать</button>
+</div>
+<div class="reply-body">{{ reply.text }}</div>
+</li>{% endfor %}</ul>{{ pager('/replies', page_number, pages) }}{% else %}<div class="empty-state">
+<strong>Ответов пока нет</strong>
+<p>Входящие сообщения появятся после первого отклика на рассылку.</p>
+<a class="btn primary sm" href="/campaigns">Открыть рассылки</a>
+</div>{% endif %}</section>
+</div>
+<aside class="workspace-side">
+<section class="card">
+<div class="card-head">
+<h2>Работа с диалогами</h2>
+</div>
+<p class="section-note">Контекст переписки, состояние ИИ и передача оператору доступны в разделе диалогов.</p>
+<a class="quick-action" href="/ai">
+<span>↩</span>
+<strong>ИИ-диалоги</strong>
+<small>Переписка и управление</small>
+</a>
+<a class="quick-action" href="/leads?status=replied">
+<span>◎</span>
+<strong>Ответившие лиды</strong>
+<small>Контакты с откликом</small>
+</a>
 </section>
+</aside>
+</div>
 {% endblock %}

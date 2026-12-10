@@ -182,7 +182,7 @@ def login_submit(request: Request, password: str = Form("")):
 
     entered = (password or "").strip()
     expected = (settings.panel_password or "").strip()
-    if secrets.compare_digest(entered, expected):
+    if secrets.compare_digest(entered.encode("utf-8"), expected.encode("utf-8")):
         request.session.clear()
         request.session["auth"] = True
         log.info("Вход в панель выполнен")
@@ -497,21 +497,28 @@ def ai_test_reset(lead_id: int):
 # --------------------------------------------------------------------------- #
 def _safe_next(next_url: str) -> str:
     value = (next_url or "").strip()
-    if value.startswith("/") and not value.startswith("//"):
+    if (
+        value.startswith("/")
+        and not value.startswith("//")
+        and "\\" not in value
+        and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
         return value
     return "/"
 
 
 def _back_with_ok(next_url: str, message: str):
     target = _safe_next(next_url)
-    separator = "&" if "?" in target else "?"
-    return go(f"{target}{separator}ok={quote(message)}")
+    parts = urlsplit(target)
+    query = f"{parts.query}&" if parts.query else ""
+    return go(parts._replace(query=f"{query}ok={quote(message)}").geturl())
 
 
 def _back_with_err(next_url: str, message: str):
     target = _safe_next(next_url)
-    separator = "&" if "?" in target else "?"
-    return go(f"{target}{separator}err={quote(message)}")
+    parts = urlsplit(target)
+    query = f"{parts.query}&" if parts.query else ""
+    return go(parts._replace(query=f"{query}err={quote(message)}").geturl())
 
 
 @protected.post("/autosend/start")
@@ -1140,17 +1147,55 @@ async def account_session_upload(
     return go(f"/accounts/{account_id}?ok=" + quote("Сессия загружена и подключена"))
 
 
+def _account_delete_blocker(db, account_id: int) -> str | None:
+    references = (
+        (Campaign, Campaign.account_id == account_id, "рассылки"),
+        (Enrollment, Enrollment.account_id == account_id, "очередь рассылок"),
+        (GroupOutreach, GroupOutreach.account_id == account_id, "автосендер"),
+        (ParseJob, ParseJob.account_id == account_id, "задания парсера"),
+        (DialogState, DialogState.account_id == account_id, "диалоги лидов"),
+        (ProfilePack, ProfilePack.account_id == account_id, "паки профилей"),
+        (
+            ParsedChat,
+            or_(ParsedChat.account_id == account_id, ParsedChat.joined_by == account_id),
+            "найденные чаты",
+        ),
+        (OutboundMessage, OutboundMessage.account_id == account_id, "история сообщений лидов"),
+        (Reply, Reply.account_id == account_id, "ответы лидов"),
+        (GroupSendLog, GroupSendLog.account_id == account_id, "журнал автосендера"),
+    )
+    for model, condition, label in references:
+        if db.scalar(select(model.id).where(condition).limit(1)) is not None:
+            return f"Аккаунт используется: {label}. Сначала удалите связанные записи."
+
+    # The selected pool can still contain an account which has not yet been
+    # assigned to an individual message. Do not let a reused SQLite ID take it.
+    for raw in db.scalars(
+        select(Enrollment.account_ids_json).where(Enrollment.account_ids_json.is_not(None))
+    ):
+        if not raw.strip():
+            continue
+        try:
+            values = json.loads(raw)
+            if not isinstance(values, list):
+                raise ValueError("expected account list")
+            ids = {int(value) for value in values}
+        except (TypeError, ValueError):
+            return "Исправьте некорректный список аккаунтов в очереди перед удалением аккаунта."
+        if account_id in ids:
+            return "Аккаунт выбран в очереди рассылок. Сначала удалите связанную рассылку."
+    return None
+
+
 @protected.post("/accounts/{account_id}/delete")
 async def account_delete(account_id: int):
     with SessionLocal() as db:
         account = db.get(Account, account_id)
         if account is None:
             return go("/accounts")
-        campaigns_count = db.scalar(
-            select(func.count(Campaign.id)).where(Campaign.account_id == account_id)
-        ) or 0
-        if campaigns_count:
-            return go(f"/accounts?err=Сначала удалите рассылки этого аккаунта")
+        blocker = _account_delete_blocker(db, account_id)
+        if blocker:
+            return _back_with_err("/accounts", blocker)
         db.delete(account)
         db.commit()
     await manager.stop(account_id, logout=True, remove_session=True)
@@ -1881,6 +1926,10 @@ def parser_stop():
 
 @protected.post("/parser/jobs/{job_id}/delete")
 def parser_job_delete(job_id: int):
+    if parser.state.running and parser.state.job_id == job_id:
+        return _back_with_err(
+            f"/parser?job_id={job_id}", "Сначала остановите выполняющееся задание"
+        )
     with SessionLocal() as db:
         job = db.get(ParseJob, job_id)
         if job is not None:
@@ -1900,32 +1949,28 @@ def parser_chats_mark(
 ):
     allowed = {CHAT_APPROVED, CHAT_REJECTED, CHAT_PENDING}
     if status not in allowed:
-        return go(back + "&err=" + quote("Неизвестный статус"))
+        return _back_with_err(back, "Неизвестный статус")
     if not chat_ids:
-        return go(back + "&err=" + quote("Не выбрано ни одного чата"))
+        return _back_with_err(back, "Не выбрано ни одного чата")
     count = parser.mark(chat_ids, status)
-    return go(back + "&ok=" + quote(f"Обновлено чатов: {count}"))
+    return _back_with_ok(back, f"Обновлено чатов: {count}")
 
 
 @protected.post("/parser/chats/join")
-def parser_chats_join(
+async def parser_chats_join(
     chat_ids: list[int] = Form(default=[]),
     account_id: str = Form(""),
     back: str = Form("/parser"),
 ):
     if not chat_ids:
-        return go(back + "&err=" + quote("Не выбрано ни одного чата"))
+        return _back_with_err(back, "Не выбрано ни одного чата")
     if not account_id.isdigit():
-        return go(back + "&err=" + quote("Выберите аккаунт для вступления"))
-    ok, failed, errors = parser.join_chats(chat_ids, int(account_id))
+        return _back_with_err(back, "Выберите аккаунт для вступления")
+    ok, failed, errors = await parser.join_chats(chat_ids, int(account_id))
     if failed:
         detail = "; ".join(errors[:3])
-        return go(
-            back
-            + "&err="
-            + quote(f"Вступили в {ok}, не вышло в {failed}: {detail}")
-        )
-    return go(back + "&ok=" + quote(f"Вступили в чатов: {ok}"))
+        return _back_with_err(back, f"Вступили в {ok}, не вышло в {failed}: {detail}")
+    return _back_with_ok(back, f"Вступили в чатов: {ok}")
 
 
 @protected.post("/parser/chats/delete")
@@ -1934,9 +1979,9 @@ def parser_chats_delete(
     back: str = Form("/parser"),
 ):
     if not chat_ids:
-        return go(back + "&err=" + quote("Не выбрано ни одного чата"))
+        return _back_with_err(back, "Не выбрано ни одного чата")
     count = parser.delete(chat_ids)
-    return go(back + "&ok=" + quote(f"Удалено чатов: {count}"))
+    return _back_with_ok(back, f"Удалено чатов: {count}")
 
 
 @protected.get("/api/parser/status")
@@ -2416,7 +2461,13 @@ def template_update(template_id: int, name: str = Form(...), body: str = Form(..
         if item is None:
             return go("/templates?err=Шаблон не найден")
         item.name = name.strip()[:120] or item.name
-        item.body = body.strip()
+        text = body.strip()
+        if text != item.body:
+            db.query(TemplateVersion).filter(
+                TemplateVersion.template_id == template_id,
+                TemplateVersion.source == "auto",
+            ).delete(synchronize_session=False)
+        item.body = text
         db.commit()
     return go("/templates?ok=Шаблон сохранён")
 

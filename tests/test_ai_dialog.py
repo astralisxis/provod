@@ -1073,3 +1073,85 @@ def test_wallet_stage_handoff_when_attempts_exhausted(monkeypatch):
 
     asyncio.run(ai_dialog.handle_incoming(1, PHONE, "не скажу", "Иван"))
     assert handoffs and "не распознаны" in handoffs[0]
+
+def test_load_uses_successful_message_from_reply_account():
+    lead_id = _seed()
+    with SessionLocal() as db:
+        db.add_all([
+            OutboundMessage(lead_id=lead_id, account_id=1, body="Реальное предложение", status="sent"),
+            OutboundMessage(lead_id=lead_id, account_id=2, body="Другая переписка", status="sent"),
+            OutboundMessage(lead_id=lead_id, account_id=1, body="Не доставлено", status="failed"),
+        ])
+        db.commit()
+    dialog = ai_dialog._load(lead_id, PHONE, "Иван", 1)
+    assert dialog.opener == "Реальное предложение"
+
+
+def test_manual_takeover_during_model_call_blocks_reply_and_stage_changes(monkeypatch):
+    lead_id = _seed()
+    card = lead_card.LeadCard(business="магазин", language="ru")
+    with SessionLocal() as db:
+        db.add(DialogState(lead_id=lead_id, account_id=1, stage=DIALOG_NEGOTIATING,
+                           card_json=card.to_json()))
+        db.commit()
+    sent = []
+
+    async def next_turn(dialog, _card):
+        assert ai_dialog.take_dialog(lead_id, 123)
+        ai_dialog._persist(dialog, stage="payment", skip_reason="устаревший ответ")
+        return "Да, интересно, принимаете крипту?", True
+
+    async def send(*args):
+        sent.append(args)
+        return True
+
+    monkeypatch.setattr(ai_dialog, "_next_turn", next_turn)
+    monkeypatch.setattr(ai_dialog, "_send", send)
+    asyncio.run(ai_dialog.handle_incoming(1, PHONE, "Есть в наличии", "Иван"))
+    state = _state(lead_id)
+    assert state.stage == DIALOG_OPERATOR
+    assert state.operator_chat_id == 123
+    assert state.skip_reason is None
+    assert sent == []
+
+
+def test_manual_takeover_during_typing_blocks_telegram_send(monkeypatch):
+    lead_id = _seed()
+    dialog = ai_dialog._load(lead_id, PHONE, "Иван", 1)
+    sent = []
+
+    async def typing(*args):
+        ai_dialog.take_dialog(lead_id, 456)
+
+    async def send(*args):
+        sent.append(args)
+
+    monkeypatch.setattr(ai_dialog.manager, "send_typing", typing)
+    monkeypatch.setattr(ai_dialog.manager, "send_text", send)
+    assert asyncio.run(ai_dialog._send_and_save(dialog, "Здравствуйте!")) is False
+    assert _state(lead_id).operator_chat_id == 456
+    assert sent == []
+
+
+def test_disabling_ai_during_model_call_blocks_reply(monkeypatch):
+    from app.services.store import set_bool
+
+    lead_id = _seed()
+    with SessionLocal() as db:
+        db.add(DialogState(lead_id=lead_id, account_id=1, stage=DIALOG_NEGOTIATING,
+                           card_json=lead_card.LeadCard(business="магазин").to_json()))
+        db.commit()
+    sent = []
+
+    async def next_turn(dialog, _card):
+        set_bool("ai_enabled", False)
+        return "Здравствуйте!", False
+
+    async def send(*args):
+        sent.append(args)
+        return True
+
+    monkeypatch.setattr(ai_dialog, "_next_turn", next_turn)
+    monkeypatch.setattr(ai_dialog, "_send", send)
+    asyncio.run(ai_dialog.handle_incoming(1, PHONE, "Есть в наличии", "Иван"))
+    assert sent == []

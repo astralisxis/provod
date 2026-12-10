@@ -9,15 +9,16 @@
       <small>desk · telegram</small>
     </div>
   </div>
+  <span class="section-kicker">Доступ</span>
   <h1>Вход в панель</h1>
-  <p class="auth-sub">Один вход для касаний, рассылок и переписки.</p>
+  <p class="auth-sub">Управление подключениями, рассылками и диалогами.</p>
   {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
   <form method="post" action="/login" class="stack">
     <label>Пароль
-      <input type="password" name="password" autofocus required autocomplete="current-password">
+      <input type="password" name="password" autofocus required autocomplete="current-password" data-password-toggle>
     </label>
     <button class="btn primary" type="submit">Войти</button>
   </form>
-  <div class="auth-foot">Доступ только для администратора</div>
+  <div class="auth-foot">Служебная панель · доступ администратора</div>
 </div>
 {% endblock %}

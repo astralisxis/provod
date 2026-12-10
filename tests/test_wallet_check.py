@@ -232,3 +232,29 @@ def test_check_balance_unsupported_network():
     assert result.ok is False
     assert "XMR" in result.error
 
+
+
+def test_trongrid_key_is_not_sent_to_other_networks(monkeypatch):
+    headers = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            headers.append(kwargs["headers"])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    async def balance(*_args):
+        return ["0 BTC"]
+
+    monkeypatch.setattr(wallet_check.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(wallet_check.settings, "trongrid_api_key", "private-key")
+    monkeypatch.setattr(wallet_check, "_utxo", balance)
+    monkeypatch.setattr(wallet_check, "_tron", balance)
+    assert asyncio.run(wallet_check.check_balance("BTC", BTC)).ok
+    assert asyncio.run(wallet_check.check_balance("TRC20", TRC20)).ok
+    assert "TRON-PRO-API-KEY" not in headers[0]
+    assert headers[1]["TRON-PRO-API-KEY"] == "private-key"

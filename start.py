@@ -531,8 +531,8 @@ def run_server() -> None:
         "app.main:app",
         host=host,
         port=port,
-        proxy_headers=True,
-        forwarded_allow_ips="*",
+        proxy_headers=settings.trust_proxy,
+        forwarded_allow_ips="*" if settings.trust_proxy else "",
         log_level="info",
         reload=False,
     )

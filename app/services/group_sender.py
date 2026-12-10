@@ -18,6 +18,7 @@ import asyncio
 import logging
 import random
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from sqlalchemy import func, select
 
@@ -40,11 +41,13 @@ from ..models import (
 from ..utils import from_local, now_local, render_template, utcnow
 from . import chat_eval
 from .events import log_event
+from .store import get_bool
 from .telegram import manager
 
 log = logging.getLogger("provod.groupsender")
 
 TICK_SECONDS = 5
+FAILED_RETRY_SECONDS = 15 * 60
 _JOIN_ERRORS = ("channelprivate", "notparticipant", "havenorights")
 
 
@@ -97,8 +100,10 @@ def sent_today(outreach_id: int) -> int:
         )
 
 
-def pending_chats(outreach: GroupOutreach) -> list[ParsedChat]:
-    """Чаты, которые подходят под фильтры и ещё не получали это сообщение."""
+def pending_chats(
+    outreach: GroupOutreach, *, include_deferred: bool = False
+) -> list[ParsedChat]:
+    """Чаты без успешной отправки; недавние ошибки ждут отдельного повтора."""
     langs = parse_langs(outreach.langs)
     with SessionLocal() as db:
         stmt = (
@@ -122,7 +127,21 @@ def pending_chats(outreach: GroupOutreach) -> list[ParsedChat]:
                 )
             ).all()
         )
-    return [chat for chat in candidates if chat.id not in already]
+        deferred = set()
+        if not include_deferred:
+            cutoff = utcnow() - timedelta(seconds=FAILED_RETRY_SECONDS)
+            deferred = set(
+                db.scalars(
+                    select(GroupSendLog.chat_pk).where(
+                        GroupSendLog.outreach_id == outreach.id,
+                        GroupSendLog.status == GROUP_SEND_FAILED,
+                        GroupSendLog.created_at >= cutoff,
+                    )
+                ).all()
+            )
+    return [
+        chat for chat in candidates if chat.id not in already and chat.id not in deferred
+    ]
 
 
 def body_for_lang(template: Template, lang: str | None, allow_ai: bool) -> tuple[str, str]:
@@ -231,7 +250,31 @@ async def tick() -> None:
             _next_at[key] = now + _pause(outreach)
 
 
+def _can_send(outreach_id: int) -> bool:
+    """Проверяет актуальные переключатели после длительной подготовки."""
+    if not get_bool("autosend_enabled", True):
+        state.message = "Общий стоп отправки активен"
+        return False
+    with SessionLocal() as db:
+        status = db.scalar(
+            select(GroupOutreach.status).where(GroupOutreach.id == outreach_id)
+        )
+    if status != GROUP_ACTIVE:
+        state.message = "Рассылка остановлена или удалена"
+        return False
+    return True
+
+
 async def _process_one(outreach: GroupOutreach) -> bool:
+    try:
+        return await _process_outreach(outreach)
+    finally:
+        state.running = False
+
+
+async def _process_outreach(outreach: GroupOutreach) -> bool:
+    if not _can_send(outreach.id):
+        return False
     account_id = outreach.account_id
     if account_id is None:
         _pause_outreach(outreach.id, "не выбран аккаунт-отправитель")
@@ -252,6 +295,11 @@ async def _process_one(outreach: GroupOutreach) -> bool:
             _pause_outreach(outreach.id, "шаблон удалён")
             return False
         if not chats:
+            # Очередь с отложенными чатами остаётся активной, в том числе
+            # после перезапуска: время ошибки хранится в GroupSendLog.
+            if pending_chats(outreach, include_deferred=True):
+                state.message = "Ожидаю повтор проблемного чата"
+                return False
             _finish(outreach.id)
             return False
         chat = chats[0]
@@ -262,6 +310,10 @@ async def _process_one(outreach: GroupOutreach) -> bool:
     body, source = await asyncio.to_thread(
         body_for_lang, template, chat.lang, bool(outreach.translate_fallback)
     )
+    # Кампанию могли поставить на паузу или удалить во время перевода.
+    # Проверяем до журналирования и до вступления аккаунта в чат.
+    if not _can_send(outreach.id):
+        return False
     if not body.strip():
         _log_send(outreach.id, chat, account_id, GROUP_SEND_FAILED,
                   "", chat.lang, f"нет перевода на «{chat.lang or '?'}»")
@@ -275,11 +327,31 @@ async def _process_one(outreach: GroupOutreach) -> bool:
 
     text = render_template(body, name=chat.title, phone=None, note=None)
 
-    # Вступление, если аккаунт-отправитель ещё не в чате.
-    if outreach.auto_join and not chat.joined:
+    access_hash = chat.access_hash
+    if chat.username and chat.account_id != account_id:
         try:
-            await manager.join_chat(account_id, int(chat.chat_id or 0), chat.access_hash)
+            access_hash = await manager.chat_access_hash(
+                account_id, int(chat.chat_id or 0), chat.username
+            )
         except Exception as exc:  # noqa: BLE001
+            if not _can_send(outreach.id):
+                return False
+            message = f"поиск чата для отправителя: {type(exc).__name__}: {exc}"[:300]
+            _log_send(outreach.id, chat, account_id, GROUP_SEND_FAILED,
+                      text, chat.lang, message)
+            _bump_chat_error(chat.id, message)
+            state.failed += 1
+            return False
+        if not _can_send(outreach.id):
+            return False
+
+    # Вступление, если аккаунт-отправитель ещё не в чате.
+    if outreach.auto_join and (not chat.joined or chat.joined_by != account_id):
+        try:
+            await manager.join_chat(account_id, int(chat.chat_id or 0), access_hash)
+        except Exception as exc:  # noqa: BLE001
+            if not _can_send(outreach.id):
+                return False
             message = f"{type(exc).__name__}: {exc}"[:200]
             _log_send(outreach.id, chat, account_id, GROUP_SEND_FAILED,
                       text, chat.lang, f"вступление: {message}")
@@ -293,6 +365,9 @@ async def _process_one(outreach: GroupOutreach) -> bool:
                 row.joined_by = account_id
                 db.commit()
 
+    # Вступление тоже выполнялось асинхронно: detached outreach мог устареть.
+    if not _can_send(outreach.id):
+        return False
     state.running = True
     state.outreach_id = outreach.id
     state.last_chat = chat.title
@@ -300,7 +375,7 @@ async def _process_one(outreach: GroupOutreach) -> bool:
 
     try:
         await manager.send_chat_text(
-            account_id, int(chat.chat_id or 0), chat.access_hash, text
+            account_id, int(chat.chat_id or 0), access_hash, text
         )
     except Exception as exc:  # noqa: BLE001
         message = f"{type(exc).__name__}: {exc}"[:300]

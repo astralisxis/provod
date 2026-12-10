@@ -3,183 +3,80 @@
 {% block title %}Обзор · Провод{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div>
-    <h1>Обзор</h1>
-    <p class="muted">Сегодня, {{ settings.timezone }}</p>
-  </div>
+  <div><span class="section-kicker">Рабочее пространство</span><h1>Центр управления</h1><p class="muted">Рассылки, диалоги и состояние аккаунтов · {{ settings.timezone }}</p></div>
   <div class="actions">
-    <a class="btn ghost sm" href="/ai">ИИ-диалоги</a>
     {% if autosend_enabled %}
     <span class="pill on">Отправка разрешена</span>
-    <form method="post" action="/autosend/stop">
-      <input type="hidden" name="next" value="{{ path }}">
-      <button class="btn ghost sm" type="submit">Остановить</button>
-    </form>
+    <form method="post" action="/autosend/stop"><input type="hidden" name="next" value="{{ path }}"><button class="btn danger sm" type="submit" title="Остановить личные и групповые очереди">Общий стоп</button></form>
     {% else %}
     <span class="pill off">Отправка остановлена</span>
-    <form method="post" action="/autosend/start">
-      <input type="hidden" name="next" value="{{ path }}">
-      <button class="btn primary sm" type="submit">Разрешить отправку</button>
-    </form>
+    <form method="post" action="/autosend/start"><input type="hidden" name="next" value="{{ path }}"><button class="btn primary sm" type="submit">Разрешить отправку</button></form>
     {% endif %}
   </div>
 </div>
 
 <div class="stats-grid">
-  <div class="stat">
-    <div class="stat-top">
-      <span class="stat-label">Отправлено</span>
-      <span class="stat-ico">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10.5 13.5"/><path d="M21 3 14 21l-3.5-7.5L3 10Z"/></svg>
-      </span>
-    </div>
-    <span class="stat-value">{{ stats.sent }}</span>
-    <span class="stat-note">доставлено {{ stats.delivered }} · прочитано {{ stats.read }}</span>
-  </div>
-
-  <div class="stat">
-    <div class="stat-top">
-      <span class="stat-label">Ответы</span>
-      <span class="stat-ico">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5a8 8 0 0 1-8 8H4l2.2-3.3a8 8 0 1 1 14.3-4.7Z"/></svg>
-      </span>
-    </div>
-    <span class="stat-value">{{ stats.replies }}</span>
-    <span class="stat-note">{{ '%.0f'|format(stats.replies / stats.sent * 100 if stats.sent else 0) }}% от отправленного</span>
-  </div>
-
-  <div class="stat">
-    <div class="stat-top">
-      <span class="stat-label">В очереди</span>
-      <span class="stat-ico">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
-      </span>
-    </div>
-    <span class="stat-value">{{ queue }}</span>
-    <span class="stat-note">ждут отправки</span>
-  </div>
-
-  <div class="stat">
-    <div class="stat-top">
-      <span class="stat-label">В работе</span>
-      <span class="stat-ico">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16"/><circle cx="12" cy="12" r="8.5"/></svg>
-      </span>
-    </div>
-    <span class="stat-value">{{ stats.leads_in_work }}<small>/{{ stats.leads_total }}</small></span>
-    <span class="stat-note">прошли первый шаг</span>
-  </div>
-
-  <div class="stat accent">
-    <div class="stat-top">
-      <span class="stat-label">Ошибки</span>
-      <span class="stat-ico">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5"/><path d="M12 16.5h.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-      </span>
-    </div>
-    <span class="stat-value">{{ stats.failed }}</span>
-    <span class="stat-note">неудачных отправок сегодня</span>
-  </div>
+  <a class="stat" href="/campaigns"><div class="stat-top"><span class="stat-label">Отправлено сегодня</span><span class="stat-ico">↗</span></div><span class="stat-value">{{ stats.sent }}</span><span class="stat-note">доставлено {{ stats.delivered }} · прочитано {{ stats.read }}</span></a>
+  <a class="stat" href="/replies"><div class="stat-top"><span class="stat-label">Ответы сегодня</span><span class="stat-ico">↩</span></div><span class="stat-value">{{ stats.replies }}</span><span class="stat-note">{{ '%.0f'|format(stats.replies / stats.sent * 100 if stats.sent else 0) }}% от отправленного</span></a>
+  <a class="stat" href="/campaigns"><div class="stat-top"><span class="stat-label">В очереди</span><span class="stat-ico">◷</span></div><span class="stat-value">{{ queue }}</span><span class="stat-note">ждут отправки</span></a>
+  <a class="stat" href="/leads?status=in_work"><div class="stat-top"><span class="stat-label">Лиды в работе</span><span class="stat-ico">◎</span></div><span class="stat-value">{{ stats.leads_in_work }}<small>/{{ stats.leads_total }}</small></span><span class="stat-note">прошли первый шаг</span></a>
+  <a class="stat {{ 'accent' if stats.failed else '' }}" href="/leads?status=failed"><div class="stat-top"><span class="stat-label">Ошибки сегодня</span><span class="stat-ico">!</span></div><span class="stat-value">{{ stats.failed }}</span><span class="stat-note">неудачных отправок</span></a>
 </div>
 
-<section class="card chart-card">
-  <div class="card-head">
-    <h2>Активность за 7 дней</h2>
-    <div class="chart-legend">
-      <span><i class="legend-dot"></i> отправлено</span>
-      <span><i class="legend-dot alt"></i> ответы</span>
-    </div>
-  </div>
-  {% set max_r = [series|map(attribute='replies')|max, 1]|max %}
-  <div class="chart">
-    {% for row in series %}
-    <div class="chart-col" title="{{ row.label }}: отправлено {{ row.sent }}, ответов {{ row.replies }}">
-      <div class="chart-bars">
-        <div class="chart-bar" style="height: {{ (row.sent / max_sent * 100)|round(0, 'ceil') if row.sent else 2 }}%"></div>
-        <div class="chart-bar alt" style="height: {{ (row.replies / max_r * 100)|round(0, 'ceil') if row.replies else 2 }}%"></div>
-      </div>
-      <span class="chart-label">{{ row.weekday }}</span>
-      <span class="chart-label">{{ row.label }}</span>
-    </div>
-    {% endfor %}
-  </div>
-</section>
+<nav class="quick-links" aria-label="Быстрые действия">
+  <a class="quick-action" href="/import"><span class="section-kicker">01 / База</span><strong>Добавить лидов <span aria-hidden="true">↗</span></strong><small>Список, CSV или Excel</small></a>
+  <a class="quick-action" href="/campaigns"><span class="section-kicker">02 / Отправка</span><strong>Запустить рассылку <span aria-hidden="true">↗</span></strong><small>Шаг, аудитория, аккаунты</small></a>
+  <a class="quick-action" href="/ai"><span class="section-kicker">03 / Диалоги</span><strong>Открыть ИИ-диалоги <span aria-hidden="true">↗</span></strong><small>Контекст и перехват оператором</small></a>
+  <a class="quick-action" href="/parser"><span class="section-kicker">04 / Группы</span><strong>Найти чаты <span aria-hidden="true">↗</span></strong><small>Поиск и отбор аудитории</small></a>
+</nav>
 
-<div class="cols">
+<div class="dashboard-grid">
+  <section class="card chart-card">
+    <div class="card-head"><div><span class="section-kicker">Динамика</span><h2>Активность за 7 дней</h2></div><div class="chart-legend"><span><i class="legend-dot"></i> отправлено</span><span><i class="legend-dot alt"></i> ответы</span></div></div>
+    {% set chart_max = [max_sent, series|map(attribute='replies')|max|default(0), 1]|max %}
+    <div class="chart" role="img" aria-label="Отправленные сообщения и ответы за семь дней; единая шкала от 0 до {{ chart_max }}">
+      {% for row in series %}
+      <div class="chart-col" title="{{ row.label }}: отправлено {{ row.sent }}, ответов {{ row.replies }}">
+        <span class="chart-value mono">{{ row.sent }}<small> / {{ row.replies }}</small></span>
+        <div class="chart-bars"><div class="chart-bar" style="height: {{ (row.sent / chart_max * 100)|round(1) }}%"></div><div class="chart-bar alt" style="height: {{ (row.replies / chart_max * 100)|round(1) }}%"></div></div>
+        <span class="chart-label">{{ row.weekday }}</span><span class="chart-label">{{ row.label }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
   <section class="card">
-    <div class="card-head"><h2>Воронка</h2><span class="muted small">за всё время</span></div>
+    <div class="card-head"><div><span class="section-kicker">База контактов</span><h2>Воронка лидов</h2></div><a class="link" href="/leads">Все →</a></div>
     {% set total = stats.leads_total if stats.leads_total else 1 %}
     <div class="funnel">
-      <div class="funnel-row">
-        <div class="funnel-top"><strong>Все лиды</strong><span class="mono">{{ stats.leads_total }}</span></div>
-        <div class="funnel-bar"><div class="funnel-fill alt" style="width: 100%"></div></div>
-      </div>
-      <div class="funnel-row">
-        <div class="funnel-top"><strong>В работе</strong><span class="mono">{{ stats.leads_in_work }} · {{ '%.0f'|format(stats.leads_in_work / total * 100) }}%</span></div>
-        <div class="funnel-bar"><div class="funnel-fill" style="width: {{ [stats.leads_in_work / total * 100, 100]|min }}%"></div></div>
-      </div>
-      <div class="funnel-row">
-        <div class="funnel-top"><strong>Ответили</strong><span class="mono">{{ stats.leads_replied }} · {{ '%.0f'|format(stats.leads_replied / total * 100) }}%</span></div>
-        <div class="funnel-bar"><div class="funnel-fill" style="width: {{ [stats.leads_replied / total * 100, 100]|min }}%"></div></div>
-      </div>
-      <div class="funnel-row">
-        <div class="funnel-top"><strong>Отправлено сегодня</strong><span class="mono">{{ stats.sent }}</span></div>
-        <div class="funnel-bar"><div class="funnel-fill" style="width: {{ [stats.sent / total * 100, 100]|min }}%"></div></div>
-      </div>
+      <div class="funnel-row"><div class="funnel-top"><strong>Все лиды</strong><span class="mono">{{ stats.leads_total }}</span></div><div class="funnel-bar"><div class="funnel-fill alt" style="width: {{ 100 if stats.leads_total else 0 }}%"></div></div></div>
+      <div class="funnel-row"><div class="funnel-top"><a href="/leads?status=in_work">В работе</a><span class="mono">{{ stats.leads_in_work }} · {{ '%.0f'|format(stats.leads_in_work / total * 100) }}%</span></div><div class="funnel-bar"><div class="funnel-fill" style="width: {{ [stats.leads_in_work / total * 100, 100]|min }}%"></div></div></div>
+      <div class="funnel-row"><div class="funnel-top"><a href="/leads?status=replied">Ответили</a><span class="mono">{{ stats.leads_replied }} · {{ '%.0f'|format(stats.leads_replied / total * 100) }}%</span></div><div class="funnel-bar"><div class="funnel-fill" style="width: {{ [stats.leads_replied / total * 100, 100]|min }}%"></div></div></div>
     </div>
-  </section>
-
-  <section class="card">
-    <div class="card-head"><h2>Telegram-аккаунты</h2><a class="btn ghost sm" href="/accounts">Управлять</a></div>
-    {% if accounts %}
-    <div class="table-wrap">
-    <table class="table">
-      <thead><tr><th>Аккаунт</th><th>Статус</th><th>Телефон</th></tr></thead>
-      <tbody>
-      {% for account in accounts %}
-        <tr>
-          <td><a href="/accounts/{{ account.id }}">#{{ account.id }} {{ account.label }}</a></td>
-          <td>{{ chip(account.status) }}</td>
-          <td class="mono faint">{{ account.phone or '—' }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    {% else %}<div class="empty">Добавьте первый аккаунт Telegram</div>{% endif %}
+    <div class="overview-strip"><div class="metric-inline"><b>{{ stats.accounts_connected }}</b><span>аккаунтов онлайн</span></div><div class="metric-inline"><b>{{ stats.active_campaigns }}</b><span>активных рассылок</span></div></div>
   </section>
 </div>
 
 <div class="cols">
   <section class="card">
-    <div class="card-head"><h2>Рассылки</h2><a class="btn ghost sm" href="/campaigns">Все рассылки</a></div>
-    {% if campaigns %}
-    <div class="table-wrap">
-    <table class="table">
-      <thead><tr><th>Рассылка</th><th>Статус</th><th></th></tr></thead>
-      <tbody>
-      {% for campaign in campaigns %}
-        <tr>
-          <td><a href="/campaigns/{{ campaign.id }}">{{ campaign.name }}</a></td>
-          <td>{{ chip(campaign.status) }}</td>
-          <td><a class="btn ghost sm" href="/campaigns/{{ campaign.id }}">Открыть</a></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    {% else %}<div class="empty">Рассылок пока нет</div>{% endif %}
+    <div class="card-head"><h2>Telegram-аккаунты</h2><a class="btn ghost sm" href="/accounts">Управлять →</a></div>
+    {% if accounts %}
+    <div class="table-wrap"><table class="table"><thead><tr><th>Аккаунт</th><th>Статус</th><th>Телефон</th></tr></thead><tbody>
+    {% for account in accounts %}<tr><td><a class="cell-title" href="/accounts/{{ account.id }}">{{ account.label }}</a><div class="muted tiny">#{{ account.id }}</div></td><td>{{ chip(account.status) }}</td><td class="mono muted">{{ account.phone or '—' }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="empty-state"><strong>Подключите Telegram</strong><p>Добавьте первый аккаунт для отправок и диалогов.</p><a class="btn primary sm" href="/accounts">Добавить аккаунт</a></div>{% endif %}
   </section>
-
   <section class="card">
-    <div class="card-head"><h2>Последние события</h2><span class="muted small">в очереди: {{ queue }}</span></div>
-    {% if events %}
-    <ul class="feed">
-      {% for event in events %}
-      <li><span class="feed-kind">{{ event.kind }}</span><span class="feed-text">{{ event.message }}</span><span class="feed-time">{{ event.created_at|dt('%d.%m %H:%M') }}</span></li>
-      {% endfor %}
-    </ul>
-    {% else %}<div class="empty">Событий ещё нет</div>{% endif %}
+    <div class="card-head"><h2>Рассылки</h2><a class="btn ghost sm" href="/campaigns">Все рассылки →</a></div>
+    {% if campaigns %}
+    <div class="table-wrap"><table class="table"><thead><tr><th>Рассылка</th><th>Статус</th><th></th></tr></thead><tbody>
+    {% for campaign in campaigns %}<tr><td><a class="cell-title" href="/campaigns/{{ campaign.id }}">{{ campaign.name }}</a></td><td>{{ chip(campaign.status) }}</td><td class="actions-cell"><a class="btn ghost sm" href="/campaigns/{{ campaign.id }}">Открыть</a></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<div class="empty-state"><strong>Подготовьте первую рассылку</strong><p>Создайте шаблон, добавьте шаг и выберите аудиторию.</p><a class="btn primary sm" href="/campaigns">Создать рассылку</a></div>{% endif %}
   </section>
 </div>
+<section class="card">
+  <div class="card-head"><div><span class="section-kicker">Журнал</span><h2>Последние события</h2></div><span class="pill">{{ queue }} в очереди</span></div>
+  {% if events %}<ul class="feed">{% for event in events %}<li><span class="feed-kind">{{ event.kind }}</span><span class="feed-text">{{ event.message }}</span><time class="feed-time">{{ event.created_at|dt('%d.%m %H:%M') }}</time></li>{% endfor %}</ul>
+  {% else %}<div class="empty">Событий ещё нет. Здесь появится история отправок, ответов и ошибок.</div>{% endif %}
+</section>
 {% endblock %}

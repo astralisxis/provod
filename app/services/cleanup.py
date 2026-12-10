@@ -213,7 +213,9 @@ async def _leave_groups(client: Any) -> int:
     dialogs = await client.get_dialogs(limit=None)
     for dialog in dialogs:
         entity = getattr(dialog, "entity", None)
-        if entity is None or not getattr(dialog, "is_channel", False):
+        if entity is None or not (
+            getattr(dialog, "is_channel", False) or getattr(dialog, "is_group", False)
+        ):
             continue
         if getattr(entity, "is_self", False):
             continue
@@ -299,19 +301,8 @@ async def _clear_username(client: Any) -> int:
 async def _clear_bio(client: Any) -> int:
     from telethon import functions
 
-    me = await client.get_me()
-    if me is None:
-        return 0
-    about = getattr(me, "about", "") or ""
-    if not about.strip():
-        return 0
-    await client(
-        functions.account.UpdateProfileRequest(
-            first_name=getattr(me, "first_name", "") or "",
-            last_name=getattr(me, "last_name", "") or "",
-            about="",
-        )
-    )
+    # get_me() возвращает User без поля about; очищаем его явным запросом.
+    await client(functions.account.UpdateProfileRequest(about=""))
     return 1
 
 

@@ -1,10 +1,42 @@
 from __future__ import annotations
 
+import os
+import secrets
+import tempfile
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+_SECRET_PLACEHOLDERS = {"", "change-me-please", "change-me-too"}
+
+
+def _persistent_session_secret(data_path: Path) -> str:
+    """Publish a complete private key once, including simultaneous starts."""
+    data_path.mkdir(parents=True, exist_ok=True)
+    path = data_path / "session_secret.key"
+    if not path.exists():
+        fd, temporary_name = tempfile.mkstemp(prefix=".session-secret-", dir=data_path)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(fd, "w", encoding="ascii") as handle:
+                handle.write(secrets.token_urlsafe(64))
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                # A hard link creates the destination only if it is absent.
+                # Unlike open('x'), it never exposes a partly written key.
+                os.link(temporary, path)
+            except FileExistsError:
+                pass
+        finally:
+            temporary.unlink(missing_ok=True)
+    if os.name != "nt":
+        path.chmod(0o600)
+    value = path.read_text(encoding="ascii").strip()
+    if len(value) < 32 or value in _SECRET_PLACEHOLDERS:
+        raise ValueError(f"Некорректный ключ сессии в {path}")
+    return value
 
 
 class Settings(BaseSettings):
@@ -106,6 +138,12 @@ class Settings(BaseSettings):
 
     # Cloudflare Tunnel / reverse proxy
     trust_proxy: bool = True
+
+    @property
+    def session_secret_key(self) -> str:
+        if self.secret_key.strip() not in _SECRET_PLACEHOLDERS:
+            return self.secret_key
+        return _persistent_session_secret(self.data_path)
 
     @property
     def admin_ids(self) -> list[int]:

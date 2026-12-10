@@ -294,6 +294,9 @@ class Enrollment(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     # Аккаунт, через который уйдёт сообщение. Распределяется при запуске шага.
     account_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # Выбранные для этой очереди аккаунты. NULL у старых зачислений
+    # сохраняет прежний fallback на все подключённые аккаунты.
+    account_ids_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_run_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True, index=True
     )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import random
 from datetime import datetime, timedelta, timezone
@@ -124,14 +125,26 @@ class Scheduler:
         ).all()
         return {account_id: count for account_id, count in rows if account_id is not None}
 
+    def _allowed_accounts(self, db, enrollment: Enrollment) -> list[Account]:
+        accounts = list(db.scalars(select(Account).order_by(Account.id)).all())
+        raw = (enrollment.account_ids_json or "").strip()
+        if not raw:
+            # Старые очереди не содержат выбора: их поведение сохраняется.
+            return accounts
+        try:
+            values = json.loads(raw)
+            if not isinstance(values, list):
+                raise ValueError("ожидался список аккаунтов")
+            allowed = {int(value) for value in values}
+        except (TypeError, ValueError):
+            log.warning("Некорректный пул аккаунтов у зачисления #%s", enrollment.id)
+            return []
+        return [account for account in accounts if account.id in allowed]
+
     def _pick_account(
         self, db, campaign: Campaign, enrollment: Enrollment
     ) -> Account | None:
-        accounts = list(
-            db.scalars(
-                select(Account).order_by(Account.id)
-            ).all()
-        )
+        accounts = self._allowed_accounts(db, enrollment)
         if not accounts:
             return None
 
@@ -159,6 +172,9 @@ class Scheduler:
     # Отправка одного зачисления
     # ------------------------------------------------------------------ #
     async def process(self, enrollment_id: int) -> None:
+        # Флаг может измениться во время предыдущей отправки в том же тике.
+        if not get_bool("autosend_enabled", True):
+            return
         body: str | None = None
         account_id: int | None = None
         step_position = 1
@@ -207,7 +223,7 @@ class Scheduler:
             if account is None:
                 connected = any(
                     manager.is_connected(item.id)
-                    for item in db.scalars(select(Account)).all()
+                    for item in self._allowed_accounts(db, enrollment)
                 )
                 # Нет связи — подождём пару минут. Связь есть, но лимиты
                 # исчерпаны — продолжим на следующий день.
@@ -350,6 +366,14 @@ class Scheduler:
                     sent_at=None,
                 )
             )
+
+            # Входящий ответ или ручная остановка могли изменить статус,
+            # пока Telegram выполнял отправку. Ошибку сохраняем в журнале,
+            # но такую очередь нельзя автоматически оживлять повтором.
+            if enrollment.status not in (ENROLL_PENDING, ENROLL_SENDING):
+                db.commit()
+                log_event("send_error", f"Ошибка отправки: {error_text}")
+                return
 
             if is_not_registered:
                 # Telegram не нашёл адресата: дальше пробовать бессмысленно,

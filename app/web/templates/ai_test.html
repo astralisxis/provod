@@ -3,15 +3,16 @@
 {% block content %}
 <div class="page-head">
   <div>
+    <span class="section-kicker">Диагностика</span>
     <h1>Тестовый режим ИИ</h1>
-    <p class="muted">Один лид и одно сообщение — проверка полного цикла</p>
+    <p class="muted">Один тестовый лид для проверки полного цикла.</p>
   </div>
   <div class="actions">
-    <a class="btn ghost sm" href="/ai">← К ИИ-диалогам</a>
+    <a class="btn ghost sm" href="/ai">← К ИИ-диалогам</a><a class="btn primary sm" href="#new-test">+ Тестовый лид</a>
   </div>
 </div>
 
-<div class="flash err">Сообщения уходят в настоящий Telegram. Используйте свой номер или номер, который готов получить тестовое сообщение.</div>
+<div class="flash err">Тест отправляет настоящее сообщение в Telegram.</div>
 
 {% if not ai_key_ok %}
 <div class="flash err">AI_API_KEY не задан — ИИ не сможет ответить.</div>
@@ -20,38 +21,8 @@
 <div class="flash err">ИИ выключен — включите его на странице «ИИ-диалоги».</div>
 {% endif %}
 
-<section class="card chart-card">
-  <div class="card-head"><h2>Новый тестовый лид</h2><span class="muted">1 номер</span></div>
-  <form method="post" action="/ai/test/send" class="stack">
-    <div class="grid-2">
-      <label>Телефон
-        <input name="phone" placeholder="+7 999 123-45-67" required>
-      </label>
-      <label>Имя
-        <input name="name" value="Тест ИИ">
-      </label>
-    </div>
-    <div class="grid-2">
-      <label>Аккаунт Telegram
-        <select name="account_id">
-          {% for account in accounts %}
-          <option value="{{ account.id }}">#{{ account.id }} {{ account.label }} · {{ account.phone or '—' }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <p class="section-note" style="align-self:end;margin:0">
-        {% if accounts %}Сообщение уйдёт с выбранного аккаунта.{% else %}Нет подключённых аккаунтов — сначала подключите Telegram.{% endif %}
-      </p>
-    </div>
-    <label>Первое сообщение
-      <textarea name="message" rows="3">{{ default_message }}</textarea>
-    </label>
-    <div class="actions">
-      <button class="btn primary" type="submit" {% if not accounts %}disabled{% endif %}>Создать лида и отправить</button>
-    </div>
-  </form>
-</section>
-
+<div class="workspace-grid">
+  <div class="workspace-main">
 <section class="card">
   <div class="card-head"><h2>Тестовые лиды</h2><span class="muted">{{ test_leads|length }}</span></div>
   {% if test_leads %}
@@ -98,13 +69,44 @@
   </table>
   </div>
   {% else %}
-  <div class="empty">Тестовых лидов пока нет.</div>
+  <div class="empty-state"><strong>Тестовых лидов пока нет</strong><p class="muted">Создайте тестовый контакт и проверьте ответы.</p><a class="btn primary sm" href="#new-test">Создать тестового лида</a></div>
   {% endif %}
-  <p class="section-note">
-    «Отправить как лид» передаёт текст в ИИ так же, как настоящее входящее сообщение:
-    он прочитает сайт, ответит и отправит ответ в Telegram. Под каждым лидом
-    показана ровно та переписка, которую видит ИИ: сообщения продавца и его
-    собственные ответы. Так можно проверить сценарий без ожидания ответа с телефона.
-  </p>
+  <details class="form-section"><summary>Что проверяет режим</summary><p class="muted small">«Отправить как лид» передаёт текст в тот же обработчик, что и настоящее входящее сообщение. Под лидом сохраняется полная переписка.</p></details>
 </section>
+  </div>
+  <aside class="workspace-side">
+<section class="card" id="new-test">
+  <div class="card-head"><h2>Новый тестовый лид</h2><span class="muted">1 номер</span></div>
+  <form method="post" action="/ai/test/send" class="stack">
+    <div class="grid-2">
+      <label>Телефон
+        <input name="phone" placeholder="+7 999 123-45-67" required>
+      </label>
+      <label>Имя
+        <input name="name" value="Тест ИИ">
+      </label>
+    </div>
+    <div class="grid-2">
+      <label>Аккаунт Telegram
+        <select name="account_id">
+          {% for account in accounts %}
+          <option value="{{ account.id }}">#{{ account.id }} {{ account.label }} · {{ account.phone or '—' }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <p class="section-note" style="align-self:end;margin:0">
+        {% if accounts %}Сообщение уйдёт с выбранного аккаунта.{% else %}Нет подключённых аккаунтов — <a href="/accounts">подключите Telegram</a>.{% endif %}
+      </p>
+    </div>
+    <label>Первое сообщение
+      <textarea name="message" rows="3">{{ default_message }}</textarea>
+    </label>
+    <div class="actions">
+      <button class="btn primary" type="submit" {% if not accounts %}disabled{% endif %}>Создать лида и отправить</button>
+    </div>
+  </form>
+</section>
+
+  </aside>
+</div>
 {% endblock %}

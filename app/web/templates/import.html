@@ -2,62 +2,96 @@
 {% block title %}Импорт · Провод{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div>
-    <h1>Добавить номера</h1>
-    <p class="muted">Вставьте список, загрузите Excel/CSV или обычный TXT</p>
-  </div>
+<div>
+<span class="section-kicker">Контактная база / Импорт</span>
+<h1>Добавить номера</h1>
+<p class="muted">Вставьте список или загрузите таблицу — дубликаты будут пропущены</p>
 </div>
-
-{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
-
+<a class="btn ghost" href="/leads">Открыть базу →</a>
+</div>
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+<div class="overview-strip">
+<div class="metric-inline">
+<b>CSV / Excel / TXT</b>
+<span>поддерживаемые файлы</span>
+</div>
+<div class="metric-inline">
+<b>5 000</b>
+<span>строк за один импорт</span>
+</div>
+<div class="metric-inline">
+<b>Без дублей</b>
+<span>повторные номера пропускаются</span>
+</div>
+</div>
+<div class="workspace-grid">
+<div class="workspace-main">
 <section class="card">
-  <div class="card-head"><h2>Вставить номера</h2><span class="muted small">быстрый способ без файла</span></div>
-  <form method="post" action="/import/manual" class="stack">
-    <label>Список номеров
-      <textarea name="numbers" rows="8" required placeholder="+79991234567
+<div class="card-head">
+<div>
+<span class="section-kicker">Способ 01</span>
+<h2>Вставить номера</h2>
+</div>
+<span class="pill">Без файла</span>
+</div>
+<form method="post" action="/import/manual" class="stack">
+<label>Список номеров<textarea name="numbers" rows="10" data-char-count required placeholder="+79991234567
 +79997654321, Мария
 89993332211; Алексей
-+79994445566&#9;Ольга"></textarea>
-    </label>
-    <div class="grid-2">
-      <label>Источник (метка)
-        <input name="source" value="manual" placeholder="например: сайт-заявки">
-      </label>
-      <div class="section-note" style="align-self:end">
-        Один номер в строке или <code>номер, Имя</code>. Можно вставлять прямо из Excel.
-      </div>
-    </div>
-    <button class="btn primary" type="submit">Добавить номера</button>
-  </form>
++79994445566&#9;Ольга">
+</textarea>
+</label>
+<div class="grid-2">
+<label>Источник (метка)<input name="source" value="manual" placeholder="например: сайт-заявки">
+</label>
+<p class="section-note">Один номер в строке. Имя — после запятой, точки с запятой или табуляции.</p>
+</div>
+<div class="action-bar">
+<button class="btn primary" type="submit">Добавить номера</button>
+<span class="muted small">Можно вставить столбцы из Excel</span>
+</div>
+</form>
 </section>
-
+</div>
+<aside class="workspace-side">
 <section class="card">
-  <div class="card-head"><h2>Загрузить файл</h2><span class="muted small">CSV, XLSX или TXT</span></div>
-  <form method="post" action="/import" enctype="multipart/form-data" class="stack">
-    <div class="grid-2">
-      <label>Файл
-        <input type="file" name="file" accept=".csv,.xlsx,.xlsm,.txt" required>
-      </label>
-      <label>Источник (метка)
-        <input name="source" value="upload" placeholder="например: сайт-заявки">
-      </label>
-    </div>
-    <button class="btn primary" type="submit">Импортировать файл</button>
-  </form>
+<div class="card-head">
+<div>
+<span class="section-kicker">Способ 02</span>
+<h2>Загрузить файл</h2>
+</div>
+</div>
+<form method="post" action="/import" enctype="multipart/form-data" class="stack">
+<label>CSV, XLSX, XLSM или TXT<input type="file" name="file" accept=".csv,.xlsx,.xlsm,.txt" required>
+</label>
+<label>Источник (метка)<input name="source" value="upload" placeholder="например: сайт-заявки">
+</label>
+<button class="btn primary" type="submit">Импортировать файл</button>
+</form>
 </section>
-
 <section class="card">
-  <div class="card-head"><h2>Как подготовить список</h2></div>
-  <ul class="hints">
-    <li><b>Вручную:</b> один номер в строке — этого достаточно. Имя добавляется после запятой: <code>+79991234567, Иван</code>.</li>
-    <li><b>Excel:</b> подойдёт <code>.xlsx</code> и <code>.xlsm</code>. Первый столбец — телефон, второй — имя. Старый <code>.xls</code> сохраните как <code>.xlsx</code> или CSV.</li>
-    <li><b>CSV/TXT:</b> разделители <code>,</code> <code>;</code> и табуляция; кодировки UTF-8 и Windows-1251.</li>
-    <li>Заголовки <code>phone</code>, <code>телефон</code>, <code>номер</code>, <code>name</code>, <code>имя</code> распознаются автоматически.</li>
-    <li>Номера приводятся к формату <code>+7XXXXXXXXXX</code>. Дубликаты и битые строки отбрасываются.</li>
-    <li>Максимум 5000 строк за один импорт.</li>
-  </ul>
-  <pre class="code">phone,name
+<div class="card-head">
+<h2>Образец CSV</h2>
+<button class="btn ghost sm" type="button" data-copy="phone,name&#10;+79991234567,Иван&#10;+79997654321,Мария">Копировать</button>
+</div>
+<pre class="code">phone,name
 +79991234567,Иван
 +79997654321,Мария</pre>
+<p class="section-note">Первый столбец — телефон, второй — имя.</p>
 </section>
+</aside>
+</div>
+<details class="help-panel">
+<summary>Форматы, кодировки и подготовка списка</summary>
+<ul class="hints">
+<li>
+<b>Вручную:</b> один номер в строке — этого достаточно. Имя добавляется после запятой: <code>+79991234567, Иван</code>.</li>
+<li>
+<b>Excel:</b> подойдёт <code>.xlsx</code> и <code>.xlsm</code>. Старый <code>.xls</code> сохраните как <code>.xlsx</code> или CSV.</li>
+<li>
+<b>CSV/TXT:</b> разделители <code>,</code>, <code>;</code> и табуляция; кодировки UTF-8 и Windows-1251.</li>
+<li>Заголовки <code>phone</code>, <code>телефон</code>, <code>номер</code>, <code>name</code> и <code>имя</code> распознаются автоматически.</li>
+<li>Номера нормализуются с учётом региона из настроек. Дубликаты и битые строки отбрасываются.</li>
+</ul>
+</details>
 {% endblock %}

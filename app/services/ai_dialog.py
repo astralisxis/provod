@@ -18,6 +18,7 @@ import json
 import logging
 import random
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -33,6 +34,7 @@ from ..models import (
     DIALOG_OPERATOR,
     DIALOG_PAYMENT,
     DIALOG_SKIPPED,
+    LEAD_OPTED_OUT,
     CampaignStep,
     DialogState,
     Lead,
@@ -328,7 +330,12 @@ def _load(lead_id: int, phone: str, name: str, account_id: int) -> Dialog:
             # Без него модель не понимает, на что ответил продавец.
             outbound = (
                 db.query(OutboundMessage)
-                .filter(OutboundMessage.lead_id == lead_id)
+                .filter(
+                    OutboundMessage.lead_id == lead_id,
+                    OutboundMessage.status == "sent",
+                    (OutboundMessage.account_id == account_id)
+                    | OutboundMessage.account_id.is_(None),
+                )
                 .order_by(OutboundMessage.id.desc())
                 .first()
             )
@@ -417,11 +424,18 @@ def _parse_transcript(raw: str | None) -> list[dict]:
     return result[-MAX_TRANSCRIPT:]
 
 
-def _persist(dialog: Dialog, **fields) -> None:
+def _persist(dialog: Dialog, **fields) -> bool:
     with SessionLocal() as db:
         state = db.get(DialogState, dialog.state_id)
         if state is None:
-            return
+            return False
+        # Оператор мог забрать диалог, пока ИИ ждал сеть или печатал ответ.
+        # Устаревшая копия не должна перезаписать его стадию и переписку.
+        if state.stage == DIALOG_OPERATOR and (
+            dialog.stage != DIALOG_OPERATOR
+            or any(key in fields for key in ("stage", "operator_chat_id", "skip_reason"))
+        ):
+            return False
         for key, value in fields.items():
             setattr(state, key, value)
         state.transcript_json = json.dumps(dialog.transcript[-MAX_TRANSCRIPT:], ensure_ascii=False)
@@ -430,6 +444,24 @@ def _persist(dialog: Dialog, **fields) -> None:
     for key, value in fields.items():
         if hasattr(dialog, key):
             setattr(dialog, key, value)
+    return True
+
+
+_reply_context: ContextVar[Dialog | None] = ContextVar("ai_reply_dialog", default=None)
+
+
+def _can_reply(dialog: Dialog) -> bool:
+    if not get_bool("ai_enabled", settings.ai_enabled):
+        return False
+    with SessionLocal() as db:
+        state = db.get(DialogState, dialog.state_id)
+        lead = db.get(Lead, dialog.lead_id)
+        return bool(
+            state is not None
+            and state.stage not in (DIALOG_OPERATOR, DIALOG_SKIPPED)
+            and lead is not None
+            and lead.status != LEAD_OPTED_OUT
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -609,6 +641,8 @@ async def handle_incoming(
         # прежде чем показывать «печатает…» и генерировать ответ.
         if human_delay:
             await asyncio.sleep(_reply_delay())
+        if not _can_reply(dialog):
+            return
 
         try:
             if dialog.stage == DIALOG_AWAITING_SITE:
@@ -1681,11 +1715,16 @@ async def _send(account_id: int, phone: str, text: str) -> bool:
     text = (text or "").strip()
     if not text:
         return False
+    dialog = _reply_context.get()
+    if dialog is not None and not _can_reply(dialog):
+        return False
     await manager.send_typing(account_id, phone, _typing_delay(text))
     for index, chunk in enumerate(_split(text)):
         if index:
             await asyncio.sleep(random.uniform(0.4, 1.0))
         for attempt in (0, 1):
+            if dialog is not None and not _can_reply(dialog):
+                return False
             try:
                 await manager.send_text(account_id, phone, chunk)
                 break
@@ -1714,7 +1753,13 @@ async def _send_and_save(dialog: Dialog, text: str) -> bool:
     if dialog.account_id is None:
         log.warning("У лида %s нет Telegram-аккаунта для ответа", dialog.phone)
         return False
-    sent = await _send(dialog.account_id, dialog.phone, text)
+    if not _can_reply(dialog):
+        return False
+    token = _reply_context.set(dialog)
+    try:
+        sent = await _send(dialog.account_id, dialog.phone, text)
+    finally:
+        _reply_context.reset(token)
     if not sent:
         return False
     _append(dialog, "buyer", text)
@@ -1729,7 +1774,8 @@ def _append(dialog: Dialog, role: str, text: str) -> None:
 
 
 def _handoff(dialog: Dialog, reason: str) -> None:
-    _persist(dialog, stage=DIALOG_OPERATOR, operator_chat_id=None, skip_reason=reason[:200])
+    if not _persist(dialog, stage=DIALOG_OPERATOR, operator_chat_id=None, skip_reason=reason[:200]):
+        return
     log_event("ai", f"Лид {dialog.phone}: диалог передан оператору ({reason})")
     _notify_handoff(dialog, reason)
 

@@ -52,3 +52,61 @@ def test_read_site_rejects_private_host():
     result = asyncio.run(read_site("http://127.0.0.1:8000"))
     assert result.ok is False
     assert "публичн" in result.error
+
+
+def test_fetch_stops_reading_at_byte_limit(monkeypatch):
+    import httpx
+    from app.services import site_reader
+
+    read = []
+    closed = []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for index in range(1000):
+                read.append(index)
+                yield ("я" * (32 * 1024)).encode("utf-8")
+
+        async def aclose(self):
+            closed.append(True)
+
+    async def public(_host):
+        return True
+
+    async def request(_request):
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, stream=Body())
+
+    async def fetch():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(request)) as client:
+            return await site_reader._fetch(client, "https://example.com/")
+
+    monkeypatch.setattr(site_reader, "_public_host", public)
+    result = asyncio.run(fetch())
+    assert result is not None
+    assert len(result[1].encode("utf-8")) <= site_reader.MAX_HTML_BYTES
+    assert len(read) == (site_reader.MAX_HTML_BYTES + 65535) // 65536
+    assert closed == [True]
+
+
+def test_fetch_checks_redirect_host_before_request(monkeypatch):
+    import httpx
+    from app.services import site_reader
+
+    requested = []
+
+    async def public(host):
+        return host == "example.com"
+
+    async def request(request):
+        requested.append(str(request.url))
+        return httpx.Response(302, headers={"location": "http://127.0.0.1/secret"})
+
+    async def fetch():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(request)) as client:
+            return await site_reader._fetch(client, "https://example.com/")
+
+    monkeypatch.setattr(site_reader, "_public_host", public)
+    import pytest
+    with pytest.raises(ValueError, match="публичным"):
+        asyncio.run(fetch())
+    assert requested == ["https://example.com/"]

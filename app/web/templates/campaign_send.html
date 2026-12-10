@@ -10,33 +10,11 @@
   </div>
 </div>
 
-<div class="cols">
+<form method="post" action="/campaigns/{{ campaign.id }}/send" class="workspace-grid" data-require-selection="account_ids">
+<input type="hidden" name="step" value="{{ step.position }}">
+<div class="workspace-main">
   <section class="card">
-    <div class="card-head"><h2>Что отправим</h2></div>
-    <div class="step-template">{{ template.name if template else 'шаблон удалён' }}</div>
-    <div class="message-preview">{{ template.body if template else 'У шага нет шаблона' }}</div>
-    {% if mix_count and mix_count > 1 %}
-    <p class="section-note">В этом шаге {{ mix_count }} шаблонов — каждому лиду уйдёт случайно выбранный текст.</p>
-    {% endif %}
-    <p class="section-note">Подстановки <span class="mono">{{ '{{name}}' }}</span> и <span class="mono">{{ '{{phone}}' }}</span> заменятся данными лида.</p>
-  </section>
-
-  <section class="card">
-    <div class="card-head"><h2>Сейчас</h2></div>
-    <dl class="kv">
-      <dt>Лимит рассылки/день</dt><dd>{{ campaign.daily_limit }}</dd>
-      <dt>Можно отправить сегодня</dt><dd>{{ capacity }}</dd>
-      <dt>Пауза между сообщениями</dt><dd>{{ campaign.jitter_min }}–{{ campaign.jitter_max }} сек</dd>
-    </dl>
-    <p class="section-note">Если лиды не помещаются в дневные лимиты, остаток очереди уйдёт на следующий день автоматически.</p>
-  </section>
-</div>
-
-<form method="post" action="/campaigns/{{ campaign.id }}/send" class="stack">
-  <input type="hidden" name="step" value="{{ step.position }}">
-
-  <section class="card">
-    <div class="card-head"><h2>Кому отправлять</h2></div>
+    <div class="card-head"><div><span class="section-kicker">01 / Аудитория</span><h2>Кому отправлять</h2></div></div>
     <div class="audience-list">
       <label class="audience-option">
         <input type="radio" name="audience" value="all" checked>
@@ -79,13 +57,13 @@
       <label for="skip_received">Не отправлять тем, кто уже получил этот шаг</label>
     </div>
   </section>
-
   <section class="card">
     <div class="card-head">
-      <h2>Через какие аккаунты</h2>
+      <div><span class="section-kicker">02 / Доставка</span><h2>Через какие аккаунты</h2></div>
       <span class="muted">нагрузка сегодня / лимит</span>
     </div>
     {% if account_items %}
+    <div class="data-toolbar"><label class="check-row"><input type="checkbox" data-select-all="account_ids" aria-label="Выбрать все подключённые аккаунты"> Все подключённые</label><span class="muted small"><b data-selection-count="account_ids">0 выбрано</b></span></div>
     <div class="account-picker">
       {% for account in account_items %}
       <label class="account-option {{ 'disabled' if not account.connected }}">
@@ -105,10 +83,28 @@
     <div class="empty">Нет Telegram-аккаунтов. <a href="/accounts">Добавьте аккаунт</a> и подключите его.</div>
     {% endif %}
   </section>
-
-  <div class="actions">
-    <button class="btn primary lg" type="submit" {{ 'disabled' if not account_items }}>Отправить шаг {{ step.position }}</button>
+  <div class="action-bar">
+    <button class="btn primary lg" type="submit" {{ 'disabled' if not account_items|selectattr('connected')|list }}>Отправить шаг {{ step.position }}</button>
     <a class="btn ghost" href="/campaigns/{{ campaign.id }}">Отмена</a>
   </div>
-</form>
+</div><aside class="workspace-side">
+  <section class="card">
+    <div class="card-head"><div><span class="section-kicker">Предпросмотр</span><h2>Что отправим</h2></div></div>
+    <div class="step-template">{{ template.name if template else 'шаблон удалён' }}</div>
+    <div class="message-preview">{{ template.body if template else 'У шага нет шаблона' }}</div>
+    {% if mix_count and mix_count > 1 %}
+    <p class="section-note">В этом шаге {{ mix_count }} шаблонов — каждому лиду уйдёт случайно выбранный текст.</p>
+    {% endif %}
+    <p class="section-note">Подстановки <span class="mono">{{ '{{name}}' }}</span> и <span class="mono">{{ '{{phone}}' }}</span> заменятся данными лида.</p>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Условия отправки</h2></div>
+    <dl class="kv">
+      <dt>Лимит рассылки/день</dt><dd>{{ campaign.daily_limit }}</dd>
+      <dt>Можно отправить сегодня</dt><dd>{{ capacity }}</dd>
+      <dt>Пауза между сообщениями</dt><dd>{{ campaign.jitter_min }}–{{ campaign.jitter_max }} сек</dd>
+    </dl>
+    <p class="section-note">Если лиды не помещаются в дневные лимиты, остаток очереди уйдёт на следующий день автоматически.</p>
+  </section>
+</aside></form>
 {% endblock %}

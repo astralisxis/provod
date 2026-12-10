@@ -12,7 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .bot.main import create_bot, create_log_bot, shutdown_bot
 from .config import BASE_DIR, ensure_dirs, settings
 from .db import init_db
-from .services import ai_dialog, group_sender
+from .services import ai_dialog, group_sender, parser
 from .services.notifier import log_notifier, notifier
 from .services.scheduler import Scheduler
 from .services.telegram import manager
@@ -72,6 +72,7 @@ async def lifespan(_app: FastAPI):
             await scheduler_task
         with suppress(asyncio.CancelledError, Exception):
             await group_sender_task
+        await parser.shutdown()
         await manager.stop_all()
         await shutdown_bot(bot, bot_task)
         await shutdown_bot(log_bot, None)
@@ -88,7 +89,7 @@ app = FastAPI(
 
 app.add_middleware(
     SessionMiddleware,
-    secret_key=settings.secret_key,
+    secret_key=settings.session_secret_key,
     session_cookie="provod_session",
     same_site="lax",
     https_only=settings.cookie_secure,

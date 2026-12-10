@@ -4,10 +4,11 @@
 {% block content %}
 <div class="page-head">
   <div>
+    <span class="section-kicker">Рассылки</span>
     <h1>Автосендер по группам</h1>
-    <p class="muted">Шаблон по отобранным чатам, интервал и язык под каждый чат</p>
+    <p class="muted">Шаблон по одобренным чатам с контролем языка и лимита.</p>
   </div>
-  <div class="head-actions">
+  <div class="head-actions"><a class="btn ghost sm" href="/parser">Парсер чатов</a><a class="btn primary sm" href="#new-campaign">+ Кампания</a>
     {% if state.running %}
     <span class="pill live">{{ state.message or 'отправляет' }}</span>
     {% endif %}
@@ -58,8 +59,8 @@
 </div>
 
 <div class="cols">
-  <section class="card">
-    <div class="card-head"><h2>Новая кампания</h2></div>
+  <section class="card" id="new-campaign">
+    <details {{ 'open' if not items }}><summary class="card-head"><h2>Новая кампания</h2><span class="muted small">Настроить отправку</span></summary>
     <form method="post" action="/group-campaigns" class="stack">
       <label>Название<input name="name" placeholder="Крипто-чаты, ноябрь"></label>
       <label>Аккаунт-отправитель
@@ -95,8 +96,11 @@
         <input type="checkbox" id="translate_fallback" name="translate_fallback" value="1" checked>
         <label for="translate_fallback">Переводить шаблон ИИ, если ручной версии нет</label>
       </div>
-      <button class="btn primary" type="submit">Создать кампанию</button>
+      <button class="btn primary" type="submit" {% if not accounts or not templates %}disabled{% endif %}>Создать кампанию</button>
+      {% if not accounts %}<p class="muted small">Нет аккаунтов. <a href="/accounts">Подключить Telegram</a></p>{% endif %}
+      {% if not templates %}<p class="muted small">Нет шаблонов. <a href="/templates">Добавить шаблон</a></p>{% endif %}
     </form>
+    </details>
   </section>
 
   <section class="card">
@@ -118,7 +122,7 @@
       </tbody>
     </table>
     </div>
-    {% else %}<div class="empty">Кампаний пока нет</div>{% endif %}
+    {% else %}<div class="empty-state"><strong>Кампаний пока нет</strong><p class="muted">Создайте кампанию, чтобы отправлять сообщения по одобренным группам.</p><a class="btn primary sm" href="#new-campaign">Создать кампанию</a></div>{% endif %}
   </section>
 </div>
 
@@ -178,8 +182,8 @@
       <span class="lang-badge">{{ lang }} · {{ count }}</span>
       {% endfor %}
     </div>
-    {% else %}<div class="empty">Нет одобренных чатов</div>{% endif %}
-    <p class="section-note">Текст берётся из ручной версии шаблона на язык чата. Если её нет и включён перевод — ИИ переводит базовый текст и кэширует результат.</p>
+    {% else %}<div class="empty-state"><strong>Нет одобренных чатов</strong><p class="muted">Одобрите чаты на странице парсера, чтобы добавить их в очередь.</p><a class="btn ghost sm" href="/parser">Открыть парсер</a></div>{% endif %}
+    <details class="form-section"><summary>Перевод и выбор языка</summary><p class="muted small">Сначала берётся ручная версия шаблона на язык чата. При включённом fallback ИИ переводит базовый текст и сохраняет результат.</p></details>
   </section>
 </div>
 
@@ -203,7 +207,7 @@
     </tbody>
   </table>
   </div>
-  {% else %}<div class="empty">Отправок ещё не было</div>{% endif %}
+  {% else %}<div class="empty-state"><strong>Отправок ещё не было</strong><p class="muted">Журнал появится после запуска кампании.</p></div>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

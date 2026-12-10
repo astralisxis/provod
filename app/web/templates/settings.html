@@ -3,14 +3,17 @@
 {% block content %}
 <div class="page-head">
   <div>
+    <span class="section-kicker">Конфигурация</span>
     <h1>Настройки</h1>
-    <p class="muted">Параметры рассылки, уведомлений и планировщика</p>
+    <p class="muted">Лимиты, уведомления, стоп-слова и поведение ИИ.</p>
   </div>
+  <button class="btn primary" type="submit" form="settings-form">Сохранить настройки</button>
 </div>
 
-<form method="post" action="/settings" class="stack">
+<form method="post" action="/settings" class="stack" id="settings-form">
+  <div class="overview-strip"><div class="metric-inline"><span class="muted">Часовой пояс</span><strong>{{ timezone }}</strong></div><div class="metric-inline"><span class="muted">Общая отправка</span><strong>{{ 'Разрешена' if values.autosend_enabled == '1' else 'Остановлена' }}</strong></div><div class="quick-links"><a href="#sending-settings">Отправка</a><a href="#behavior-settings">Поведение</a><a href="/ai">ИИ-диалоги</a></div></div>
   <div class="cols">
-    <section class="card">
+    <section class="card" id="sending-settings">
       <div class="card-head"><h2>Отправка</h2><span class="muted small">по умолчанию для новых рассылок</span></div>
 
       <div class="stack">
@@ -25,11 +28,11 @@
         <label>Пауза до, сек
           <input name="default_jitter_max" type="number" min="0" max="3600" value="{{ values.default_jitter_max }}">
         </label>
-        <p class="section-note">Это значения по умолчанию для новых рассылок. Часовой пояс: {{ timezone }}. Отправка начинается сразу после запуска шага и идёт с паузами между сообщениями.</p>
+        <details class="form-section"><summary>Как применяются параметры</summary><p class="muted small">Значения используются по умолчанию для новых рассылок. Часовой пояс: {{ timezone }}.</p></details>
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="behavior-settings">
       <div class="card-head"><h2>Поведение</h2><span class="muted small">ответы и уведомления</span></div>
 
       <div class="stack">
@@ -62,19 +65,14 @@
         <label>Стоп-слова (через запятую)
           <input name="stop_words" value="{{ values.stop_words }}" placeholder="стоп, отпишите, не пишите">
         </label>
-        <p class="section-note">Если лид пишет стоп-слово, он помечается как «Отказ» и больше не получает сообщений.</p>
+        <p class="muted small">Стоп-слово переводит лида в отказ и блокирует следующие сообщения.</p>
       </div>
     </section>
   </div>
 
   <section class="card">
     <div class="card-head"><h2>Источник лидов</h2><span class="muted small">только импорт</span></div>
-    <p class="section-note">
-      Поиск по интернету и автоматическая сверка номеров отключены в этой
-      сборке. База пополняется только вашими списками: вставка из буфера,
-      CSV, XLSX и TXT на странице «Импорт». Дубликаты и битые строки
-      отбрасываются, номера приводятся к формату +7XXXXXXXXXX.
-    </p>
+    <details class="form-section"><summary>Откуда берутся лиды</summary><p class="muted small">База пополняется вашими списками через вставку, CSV, XLSX и TXT на странице «Импорт». Дубликаты и битые строки отбрасываются.</p></details>
     <a class="btn ghost" href="/import">Открыть импорт</a>
   </section>
 

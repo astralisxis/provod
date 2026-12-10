@@ -36,6 +36,7 @@ def test_parse_notes_column():
     ]
     parsed = parse_rows(rows)
     assert parsed[0].name == "Иван"
+    assert parsed[0].note == "Москва"
 
 
 def test_pasted_text_comma_semicolon_tab():
@@ -57,3 +58,20 @@ def test_pasted_text_skips_empty_lines():
     parsed = parse_rows(_rows_from_pasted_text("\n\n+79991234567\n\n"))
     assert len(parsed) == 1
 
+
+
+def test_import_preserves_notes_and_utf16_encoding():
+    from app.db import SessionLocal, init_db
+    from app.models import Lead
+    from app.services.importer import import_leads
+
+    init_db()
+    raw = "телефон,имя,комментарий\n+79995550123,Наталья,Перезвонить утром".encode("utf-16")
+    result = import_leads("contacts.csv", raw)
+    assert result.added == 1
+    with SessionLocal() as db:
+        row = db.query(Lead).filter(Lead.phone == "+79995550123").one()
+        assert row.name == "Наталья"
+        assert row.note == "Перезвонить утром"
+        db.delete(row)
+        db.commit()

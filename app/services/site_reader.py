@@ -236,20 +236,25 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[str, str] | None:
         if not await _public_host(host):
             raise ValueError(f"адрес {host} не является публичным")
 
-        response = await client.get(current, follow_redirects=False)
-        if response.is_redirect:
-            location = response.headers.get("location", "")
-            if not location:
+        async with client.stream("GET", current, follow_redirects=False) as response:
+            if response.is_redirect:
+                location = response.headers.get("location", "")
+                if not location:
+                    return None
+                current = urljoin(current, location)
+                continue
+            if response.status_code != 200:
                 return None
-            current = urljoin(current, location)
-            continue
-        if response.status_code != 200:
-            return None
-        content_type = response.headers.get("content-type", "").lower()
-        if content_type and "html" not in content_type and "text" not in content_type:
-            return None
-        body = response.text[:MAX_HTML_BYTES]
-        return str(response.url), body
+            content_type = response.headers.get("content-type", "").lower()
+            if content_type and "html" not in content_type and "text" not in content_type:
+                return None
+            body = bytearray()
+            async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+                body.extend(chunk[: MAX_HTML_BYTES - len(body)])
+                if len(body) >= MAX_HTML_BYTES:
+                    break
+            text = body.decode(response.encoding or "utf-8", errors="replace")
+            return str(response.url), text
     raise ValueError("слишком много редиректов")
 
 

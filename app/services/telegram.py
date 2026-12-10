@@ -59,13 +59,13 @@ try:  # Telethon импортируется лениво, чтобы панел�
         DeleteContactsRequest,
         ImportContactsRequest,
         ResolvePhoneRequest,
+        SearchRequest as SearchContactsRequest,
     )
     from telethon.tl.functions.account import UpdateStatusRequest
     from telethon.tl.functions.channels import GetFullChannelRequest, JoinChannelRequest
     from telethon.tl.functions.messages import (
         CheckChatInviteRequest,
         ImportChatInviteRequest,
-        SearchGlobalRequest,
     )
     try:  # В новых слоях резолв переехал в contacts, в старых лежал в messages.
         from telethon.tl.functions.contacts import ResolveUsernameRequest
@@ -74,10 +74,8 @@ try:  # Telethon импортируется лениво, чтобы панел�
     from telethon.tl.types import (
         InputPeerChannel,
         InputPeerChat,
-        InputPeerEmpty,
         InputPeerUser,
         InputPhoneContact,
-        InputMessagesFilterEmpty,
         PeerUser,
     )
 
@@ -92,15 +90,13 @@ except Exception as exc:  # noqa: BLE001
     UpdateStatusRequest = None  # type: ignore[assignment]
     JoinChannelRequest = None  # type: ignore[assignment]
     GetFullChannelRequest = None  # type: ignore[assignment]
-    SearchGlobalRequest = None  # type: ignore[assignment]
+    SearchContactsRequest = None  # type: ignore[assignment]
     CheckChatInviteRequest = None  # type: ignore[assignment]
     ImportChatInviteRequest = None  # type: ignore[assignment]
     ResolveUsernameRequest = None  # type: ignore[assignment]
     InputPeerUser = None  # type: ignore[assignment]
     InputPeerChannel = None  # type: ignore[assignment]
     InputPeerChat = None  # type: ignore[assignment]
-    InputPeerEmpty = None  # type: ignore[assignment]
-    InputMessagesFilterEmpty = None  # type: ignore[assignment]
     InputPhoneContact = None  # type: ignore[assignment]
     PeerUser = None  # type: ignore[assignment]
     FloodWaitError = ()  # type: ignore[assignment]
@@ -120,11 +116,12 @@ def mask_proxy(url: str | None) -> str:
         return "без прокси"
     try:
         parsed = urlparse(url)
+        host = parsed.hostname
+        port = f":{parsed.port}" if parsed.port else ""
     except ValueError:
         return "<некорректный прокси>"
-    if not parsed.hostname:
+    if not host:
         return "<некорректный прокси>"
-    port = f":{parsed.port}" if parsed.port else ""
     auth = "***:***@" if parsed.username or parsed.password else ""
     return f"{parsed.scheme}://{auth}{parsed.hostname}{port}"
 
@@ -196,32 +193,6 @@ async def check_proxy_url(url: str) -> tuple[bool, str]:
 
 def _session_path(account_id: int):
     return settings.sessions_path / f"acc_{account_id}.session"
-
-
-def _input_peer_from(chats: dict, peer: Any) -> Any:
-    """Строит input-peer для курсора пагинации глобального поиска.
-
-    SearchGlobal ждёт `offset_peer` — ссылку на чат последнего полученного
-    сообщения. Без неё следующая страница повторяет предыдущую.
-    """
-    if peer is None:
-        return None
-    channel_id = getattr(peer, "channel_id", None)
-    if channel_id is not None:
-        chat = chats.get(channel_id)
-        if chat is not None and InputPeerChannel is not None:
-            access_hash = getattr(chat, "access_hash", None)
-            if access_hash is not None:
-                return InputPeerChannel(int(channel_id), int(access_hash))
-        return None
-    chat_id = getattr(peer, "chat_id", None)
-    if chat_id is not None and InputPeerChat is not None:
-        return InputPeerChat(int(chat_id))
-    user_id = getattr(peer, "user_id", None)
-    if user_id is not None and InputPeerUser is not None:
-        # Пользовательские результаты нам не нужны, но курсор собрать надо.
-        return None
-    return None
 
 
 def _split_text(text: str, limit: int = 4096) -> list[str]:
@@ -1339,141 +1310,91 @@ class TelegramManager:
     async def search_chats(
         self, account_id: int, query: str, limit: int = 40, *, groups_only: bool = True
     ) -> list[dict]:
-        """Ищет тематические ГРУППЫ по всему Telegram, а не по своим диалогам.
+        """Ищет публичные группы по названию/username через contacts.search.
 
-        Основной путь — `messages.SearchGlobal`: он ищет сообщения по всей
-        сети и возвращает чаты, где ключевое слово реально обсуждается.
-        Старый вариант с `contacts.Search` смотрел только в диалоги аккаунта,
-        поэтому «поиск» находил ровно то, что и так уже было под рукой.
-
-        Каналы (broadcast) отбрасываются: в них нельзя писать, а задача —
-        именно чаты. Возвращаются только группы и обычные чаты.
+        Telegram разделяет ответ на my_results (локальные совпадения) и
+        results (глобальные). Берём только peers из results: список chats
+        содержит метаданные обеих выдач и сам по себе источником не является.
+        У этого метода нет пагинации; дополнительные ключи подбирает парсер.
         """
+        words = (query or "").strip()
+        if not words:
+            return []
         runtime = self.runtime(account_id)
         client = runtime.client
         if not runtime.connected or client is None:
             raise RuntimeError("Telegram-аккаунт не подключён")
-        words = (query or "").strip()
-        if not words:
-            return []
+        if SearchContactsRequest is None:
+            raise RuntimeError("Поиск Telegram недоступен: проверьте установку Telethon")
+        limit = max(1, min(100, int(limit)))
+        async with runtime.send_lock:
+            try:
+                result = await client(SearchContactsRequest(q=words, limit=limit))
+            except FloodWaitError as exc:
+                seconds = int(getattr(exc, "seconds", 60) or 60)
+                raise RuntimeError(f"Telegram ограничил поиск: FloodWait {seconds} секунд") from exc
 
-        found: dict[int, dict] = {}
+        def peer_key(peer: Any) -> tuple[str, int] | None:
+            for kind in ("channel", "chat", "user"):
+                value = getattr(peer, f"{kind}_id", None)
+                if value is not None:
+                    return kind, int(value)
+            return None
 
-        def remember(chat: Any, source: str) -> None:
-            if chat is None:
-                return
-            title = getattr(chat, "title", None)
-            if not title:
-                return
+        local = {peer_key(peer) for peer in (getattr(result, "my_results", None) or [])}
+        chats = {int(chat.id): chat for chat in (getattr(result, "chats", None) or [])}
+        found: dict[tuple[str, int], dict] = {}
+        for peer in (getattr(result, "results", None) or []):
+            key = peer_key(peer)
+            if key is None or key[0] == "user" or key in local or key in found:
+                continue
+            chat = chats.get(key[1])
+            if chat is None or not getattr(chat, "title", None):
+                continue
             broadcast = bool(getattr(chat, "broadcast", False))
-            megagroup = bool(getattr(chat, "megagroup", False))
-            is_chat = bool(getattr(chat, "chat", False)) or bool(
-                getattr(chat, "participants_count", None)
-            )
-            # Канал писать не даст — в выдачу не берём вовсе.
             if groups_only and broadcast:
-                return
-            if not (megagroup or is_chat or broadcast):
-                return
-            chat_id = getattr(chat, "id", None)
-            if chat_id is None or chat_id in found:
-                return
-            found[chat_id] = {
-                "chat_id": chat_id,
+                continue
+            if key[0] == "channel" and not (getattr(chat, "megagroup", False) or broadcast):
+                continue
+            if getattr(chat, "deactivated", False) or getattr(chat, "kicked", False):
+                continue
+            found[key] = {
+                "chat_id": key[1],
                 "access_hash": getattr(chat, "access_hash", None),
-                "title": title,
+                "title": chat.title,
                 "username": getattr(chat, "username", None),
                 "kind": "channel" if broadcast else "group",
                 "members": int(getattr(chat, "participants_count", 0) or 0),
                 "about": None,
-                "source": source,
+                "source": "global_search",
+                "can_write": not any(
+                    bool(getattr(getattr(chat, "default_banned_rights", None), flag, False))
+                    for flag in ("send_messages", "send_plain")
+                ) and not broadcast,
             }
+            if len(found) >= limit:
+                break
+        return list(found.values())
 
-        page_size = max(20, min(100, limit))
+    async def chat_access_hash(self, account_id: int, chat_id: int, username: str) -> int:
+        """Получает access_hash публичной группы для конкретного аккаунта.
 
+        Hash из выдачи аккаунта-парсера нельзя переносить другому аккаунту.
+        Проверка id защищает от отправки в чужую группу после смены username.
+        """
+        runtime = self.runtime(account_id)
+        if not runtime.connected or runtime.client is None:
+            raise RuntimeError("Telegram-аккаунт не подключён")
         async with runtime.send_lock:
-            # 1. Главный путь: глобальный поиск сообщений по ключу.
-            if SearchGlobalRequest is not None:
-                offset_rate = 0
-                offset_id = 0
-                offset_peer = InputPeerEmpty()
-                for _page in range(4):
-                    request_kwargs = {
-                        "q": words,
-                        "filter": InputMessagesFilterEmpty(),
-                        "min_date": None,
-                        "max_date": None,
-                        "offset_rate": offset_rate,
-                        "offset_peer": offset_peer,
-                        "offset_id": offset_id,
-                        "limit": page_size,
-                    }
-                    # Новые слои умеют фильтровать по типу чата на стороне
-                    # Telegram: просим только группы и не тащим каналы.
-                    strict = dict(request_kwargs)
-                    if groups_only:
-                        strict["groups_only"] = True
-                        strict["broadcasts_only"] = False
-                    try:
-                        try:
-                            result = await client(SearchGlobalRequest(**strict))
-                        except TypeError:
-                            result = await client(SearchGlobalRequest(**request_kwargs))
-                    except FloodWaitError as exc:
-                        seconds = int(getattr(exc, "seconds", 60) or 60)
-                        log.info("SearchGlobal «%s»: FloodWait %s c", words, seconds)
-                        if seconds > 120:
-                            break
-                        await asyncio.sleep(seconds + 1)
-                        continue
-                    except Exception as exc:  # noqa: BLE001
-                        log.info("SearchGlobal по «%s» не сработал: %s", words, exc)
-                        break
-
-                    chats = {
-                        getattr(chat, "id", None): chat
-                        for chat in list(getattr(result, "chats", None) or [])
-                    }
-                    for chat in chats.values():
-                        remember(chat, "global")
-
-                    # Сообщение ссылается на peer канала — по id находим чат
-                    # в result.chats и берём его метаданные.
-                    messages = list(getattr(result, "messages", None) or [])
-                    for message in messages:
-                        peer = getattr(message, "peer_id", None)
-                        channel_id = getattr(peer, "channel_id", None)
-                        if channel_id is None:
-                            continue
-                        chat = chats.get(channel_id)
-                        if chat is not None:
-                            remember(chat, "global_msg")
-
-                    if len(found) >= limit:
-                        break
-                    next_rate = int(getattr(result, "next_rate", 0) or 0)
-                    if not messages:
-                        break
-                    last = messages[-1]
-                    last_id = int(getattr(last, "id", 0) or 0)
-                    if not last_id:
-                        break
-                    # Для следующей страницы Telegram ждёт peer последнего
-                    # сообщения. Без него страница повторит предыдущую.
-                    last_peer = _input_peer_from(chats, getattr(last, "peer_id", None))
-                    if last_peer is None:
-                        break
-                    offset_rate = next_rate
-                    offset_id = last_id
-                    offset_peer = last_peer
-                    # Не давим на Telegram: между страницами держим паузу.
-                    await asyncio.sleep(1.0)
-
-            # 2. `contacts.Search` намеренно не используем: он ищет по уже
-            # существующим диалогам аккаунта и создаёт иллюзию «поиска»,
-            # возвращая ровно то, что и так лежит в списке чатов.
-
-        return list(found.values())[: max(1, limit)]
+            entity = await runtime.client.get_entity("@" + username.lstrip("@"))
+        if int(getattr(entity, "id", 0)) != int(chat_id):
+            raise RuntimeError("Username теперь принадлежит другому чату; повторите поиск")
+        if getattr(entity, "broadcast", False) or not getattr(entity, "megagroup", False):
+            raise RuntimeError("По username найдена не группа")
+        access_hash = getattr(entity, "access_hash", None)
+        if access_hash is None:
+            raise RuntimeError("Telegram не вернул доступ к группе")
+        return int(access_hash)
 
     async def join_chat(self, account_id: int, chat_id: int, access_hash: int | None) -> bool:
         """Вступает в группу/канал, чтобы отправитель мог писать."""

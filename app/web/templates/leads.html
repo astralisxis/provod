@@ -3,79 +3,136 @@
 {% block title %}Лиды · Провод{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Лиды</h1><p class="muted">{{ total }} шт. по фильтру</p></div>
-  <div class="actions">
-    <form method="post" action="/leads/delete-failed" onsubmit="return confirm('Удалить все лиды, до которых Telegram не дошёл? Это действие необратимо.')">
-      <button class="btn danger" {% if not counts.get('failed') %}disabled{% endif %}>Убрать недоступные ({{ counts.get('failed', 0) }})</button>
-    </form>
-    <a class="btn primary" href="/import">Импортировать</a>
-  </div>
+<div>
+<span class="section-kicker">Контактная база</span>
+<h1>Лиды</h1>
+<p class="muted">{{ total }} записей · фильтры и быстрый поиск</p>
 </div>
-
-<div class="filter-row">
-  <a class="filter {{ 'active' if status_filter == 'all' }}" href="/leads">Все</a>
-  <a class="filter {{ 'active' if status_filter == 'worked' }}" href="/leads?status=worked">Отработано ({{ counts.get('worked', 0) }})</a>
-  <a class="filter {{ 'active' if status_filter == 'new' }}" href="/leads?status=new">Новые ({{ counts.get('new', 0) }})</a>
-  <a class="filter {{ 'active' if status_filter == 'in_work' }}" href="/leads?status=in_work">В работе ({{ counts.get('in_work', 0) }})</a>
-  <a class="filter {{ 'active' if status_filter == 'replied' }}" href="/leads?status=replied">Ответили ({{ counts.get('replied', 0) }})</a>
-  <a class="filter {{ 'active' if status_filter == 'failed' }}" href="/leads?status=failed">Не дошло ({{ counts.get('failed', 0) }})</a>
-  <a class="filter {{ 'active' if status_filter == 'opted_out' }}" href="/leads?status=opted_out">Отказы ({{ counts.get('opted_out', 0) }})</a>
+<div class="actions">
+<a class="btn ghost" href="/campaigns">Рассылки →</a>
+<a class="btn primary" href="/import">Импортировать</a>
 </div>
-
-<form method="get" action="/leads" class="row-form compact">
-  <label>Поиск<input name="q" value="{{ q }}" placeholder="номер или имя"></label>
-  <input type="hidden" name="status" value="{{ status_filter }}">
-  <button class="btn ghost" type="submit">Найти</button>
+</div>
+<div class="overview-strip">
+<a class="metric-inline" href="/leads">
+<b>{{ [counts.get('new', 0), counts.get('in_work', 0), counts.get('replied', 0), counts.get('opted_out', 0), counts.get('failed', 0)]|sum }}</b>
+<span>всего</span>
+</a>
+<a class="metric-inline" href="/leads?status=new">
+<b>{{ counts.get('new', 0) }}</b>
+<span>новых</span>
+</a>
+<a class="metric-inline" href="/leads?status=in_work">
+<b>{{ counts.get('in_work', 0) }}</b>
+<span>в работе</span>
+</a>
+<a class="metric-inline" href="/leads?status=replied">
+<b>{{ counts.get('replied', 0) }}</b>
+<span>ответили</span>
+</a>
+<a class="metric-inline danger" href="/leads?status=failed">
+<b>{{ counts.get('failed', 0) }}</b>
+<span>не дошло</span>
+</a>
+</div>
+<div class="data-toolbar">
+<div class="filter-row">{% for value,label in [('all','Все'),('worked','Отработано'),('new','Новые'),('in_work','В работе'),('replied','Ответили'),('failed','Не дошло'),('opted_out','Отказы')] %}<a class="filter {{ 'active' if status_filter == value }}" href="/leads?status={{ value }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}">{{ label }}{% if value != 'all' %} ({{ counts.get(value, 0) }}){% endif %}</a>{% endfor %}</div>
+<form method="get" action="/leads" class="search-form">
+<input name="q" value="{{ q }}" placeholder="Поиск по номеру или имени" aria-label="Поиск">
+<input type="hidden" name="status" value="{{ status_filter }}">
+<button class="btn ghost sm" type="submit">Найти</button>
 </form>
-
-<div class="cols">
-  <section class="card">
-    <div class="card-head"><h2>Как лид двигается по базе</h2></div>
-    <p class="section-note">
-      «Новый» — номер только что загружен. Первая отправка переводит его
-      в «В работе», ответ в чате — в «Ответили», ответ «стоп» — в «Отказы».
-      Если Telegram не нашёл адресата, лид помечается «Не дошло» и его
-      можно убрать одной кнопкой. Никакой сверки номеров: приложение
-      узнаёт о человеке только в момент отправки или переписки.
-    </p>
-    <a class="btn ghost" href="/import">Добавить номера</a>
-  </section>
-
-  <section class="card">
-    <div class="card-head"><h2>Массовая отправка</h2></div>
-    <p class="section-note">
-      Отправка запускается вручную внутри рассылки: выберите шаг, аудиторию
-      и аккаунты. Паузы и дневные лимиты держит планировщик, остаток
-      очереди переносится на следующий день.
-    </p>
-    <a class="btn primary" href="/campaigns">Открыть рассылки</a>
-  </section>
 </div>
-
+<div class="workspace-grid">
+<div class="workspace-main">
 <section class="card">
-  <div class="table-wrap">
-  <table class="table">
-    <thead><tr><th>Телефон</th><th>Имя</th><th>Статус</th><th>Источник</th><th>Добавлен</th><th></th></tr></thead>
-    <tbody>
-    {% for lead in leads %}
-      <tr>
-        <td class="mono">{{ lead.phone }}</td>
-        <td>{{ lead.name or '—' }}</td>
-        <td>{{ chip(lead.status) }}{% if lead.id in worked_ids %} <span class="chip chip-worked">отработано</span>{% endif %}</td>
-        <td class="muted small">{{ lead.source or '—' }}</td>
-        <td class="muted small">{{ lead.created_at|dt }}</td>
-        <td>
-          <form method="post" action="/leads/{{ lead.id }}/delete" onsubmit="return confirm('Удалить лида?')">
-            <button class="link danger">удалить</button>
-          </form>
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="6"><div class="empty">Лидов нет</div></td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {{ pager('/leads?q=' ~ q ~ '&status=' ~ status_filter, page_number, pages) }}
+<div class="card-head">
+<div>
+<span class="section-kicker">Контакты</span>
+<h2>Список лидов</h2>
+</div>
+<span class="pill">{{ total }} найдено</span>
+</div>
+<div class="table-wrap">
+<table class="table">
+<thead>
+<tr>
+<th>Телефон</th>
+<th>Имя</th>
+<th>Статус</th>
+<th>Источник</th>
+<th>Добавлен</th>
+<th>
+</th>
+</tr>
+</thead>
+<tbody>{% for lead in leads %}<tr>
+<td class="mono">{{ lead.phone }}</td>
+<td class="cell-title">{{ lead.name or '—' }}</td>
+<td>{{ chip(lead.status) }}{% if lead.id in worked_ids %} <span class="chip chip-worked">отработано</span>{% endif %}</td>
+<td class="muted small">{{ lead.source or '—' }}</td>
+<td class="muted small">{{ lead.created_at|dt }}</td>
+<td>
+<form method="post" action="/leads/{{ lead.id }}/delete" onsubmit="return confirm('Удалить лида?')">
+<button class="link danger" type="submit">удалить</button>
+</form>
+</td>
+</tr>{% else %}<tr>
+<td colspan="6">
+<div class="empty-state">
+<strong>Лидов нет</strong>
+<p>Импортируйте список номеров или измените фильтр.</p>
+<a class="btn primary sm" href="/import">Импортировать</a>
+</div>
+</td>
+</tr>{% endfor %}</tbody>
+</table>
+</div>{{ pager('/leads?q=' ~ (q|urlencode) ~ '&status=' ~ status_filter, page_number, pages) }}</section>
+</div>
+<aside class="workspace-side">
+<section class="card">
+<div class="card-head">
+<h2>Статусы</h2>
+</div>
+<div class="workflow-steps">
+<div>
+<b>Новый</b>
+<span>номер импортирован</span>
+</div>
+<div>
+<b>В работе</b>
+<span>ушёл первый шаг</span>
+</div>
+<div>
+<b>Ответил</b>
+<span>есть входящий текст</span>
+</div>
+<div>
+<b>Отказ</b>
+<span>стоп-слово</span>
+</div>
+</div>
+<details class="help-panel">
+<summary>Как это работает</summary>
+<p>Telegram узнаёт о человеке в момент отправки или входящего сообщения. Предварительной сверки номеров нет.</p>
+</details>
 </section>
+<section class="card">
+<div class="card-head">
+<h2>Действия</h2>
+</div>
+<a class="quick-action" href="/import">
+<span>＋</span>
+<strong>Добавить номера</strong>
+<small>CSV, XLSX, TXT или вставка</small>
+</a>
+<a class="quick-action" href="/campaigns">
+<span>↗</span>
+<strong>Открыть рассылки</strong>
+<small>Выбрать шаг и аудиторию</small>
+</a>{% if counts.get('failed') %}<form method="post" action="/leads/delete-failed" onsubmit="return confirm('Удалить все лиды, до которых Telegram не дошёл? Это действие необратимо.')">
+<button class="btn danger block" type="submit">Убрать недоступные ({{ counts.get('failed') }})</button>
+</form>{% endif %}</section>
+</aside>
+</div>
 {% endblock %}

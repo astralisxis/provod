@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import html
+import json
 import logging
 from dataclasses import dataclass, field
 
@@ -354,6 +355,7 @@ def create_queue(
                         status=ENROLL_PENDING,
                         current_step=step_position,
                         account_id=account.id,
+                        account_ids_json=json.dumps([item.id for item in accounts]),
                         next_run_at=now,
                     )
                 )
@@ -361,6 +363,7 @@ def create_queue(
                 enrollment.status = ENROLL_PENDING
                 enrollment.current_step = step_position
                 enrollment.account_id = account.id
+                enrollment.account_ids_json = json.dumps([item.id for item in accounts])
                 enrollment.next_run_at = now
                 enrollment.attempts = 0
                 enrollment.stopped_reason = None
