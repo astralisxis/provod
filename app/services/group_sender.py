@@ -20,7 +20,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from ..db import SessionLocal
 from ..models import (
@@ -111,7 +111,10 @@ def pending_chats(
             .where(
                 ParsedChat.status == CHAT_APPROVED,
                 ParsedChat.can_write.is_(True),
-                ParsedChat.score >= max(0, min(100, int(outreach.min_score))),
+                or_(
+                    ParsedChat.source == "import",
+                    ParsedChat.score >= max(0, min(100, int(outreach.min_score))),
+                ),
             )
             .order_by(ParsedChat.score.desc(), ParsedChat.id)
         )
@@ -328,6 +331,12 @@ async def _process_outreach(outreach: GroupOutreach) -> bool:
     text = render_template(body, name=chat.title, phone=None, note=None)
 
     access_hash = chat.access_hash
+    if chat.source == "import" and not chat.username and chat.account_id != account_id:
+        message = "Закрытая группа импортирована другим аккаунтом; выберите аккаунт импорта"
+        _log_send(outreach.id, chat, account_id, GROUP_SEND_FAILED, text, chat.lang, message)
+        _bump_chat_error(chat.id, message)
+        state.failed += 1
+        return False
     if chat.username and chat.account_id != account_id:
         try:
             access_hash = await manager.chat_access_hash(

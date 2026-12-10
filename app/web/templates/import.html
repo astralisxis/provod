@@ -1,97 +1,89 @@
 {% extends "base.html" %}
-{% block title %}Импорт · Провод{% endblock %}
+{% block title %}Импорт групп · Провод{% endblock %}
+{% macro account_picker(field_id) %}
+<label for="{{ field_id }}">Аккаунт для проверки групп</label>
+<select id="{{ field_id }}" name="account_id" required>
+  <option value="">— выберите подключённый аккаунт —</option>
+  {% for account in accounts %}
+  <option value="{{ account.id }}" {% if account.id not in connected_ids %}disabled{% endif %} {% if account.id == selected_account_id|default(0)|int %}selected{% endif %}>#{{ account.id }} {{ account.label }}{% if account.id not in connected_ids %} · не подключён{% endif %}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
 {% block content %}
 <div class="page-head">
-<div>
-<span class="section-kicker">Контактная база / Импорт</span>
-<h1>Добавить номера</h1>
-<p class="muted">Вставьте список или загрузите таблицу — дубликаты будут пропущены</p>
-</div>
-<a class="btn ghost" href="/leads">Открыть базу →</a>
+  <div>
+    <span class="section-kicker">Группы / Импорт</span>
+    <h1>Импорт групп</h1>
+    <p class="muted">Добавьте ссылки или usernames — доступные группы появятся в списке чатов для отбора.</p>
+  </div>
+  <a class="btn ghost" href="/parser?job_id=0#chats">Открыть чаты →</a>
 </div>
 {% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+{% if not connected_ids %}<div class="flash err" role="alert">Для проверки ссылок нужен подключённый Telegram-аккаунт. <a href="/accounts">Подключить аккаунт →</a></div>{% endif %}
 <div class="overview-strip">
-<div class="metric-inline">
-<b>CSV / Excel / TXT</b>
-<span>поддерживаемые файлы</span>
+  <div class="metric-inline"><b>TXT / CSV / XLSX</b><span>файл или вставка списка</span></div>
+  <div class="metric-inline"><b>5 000</b><span>строк за один импорт</span></div>
+  <div class="metric-inline"><b>Без дублей</b><span>повторные группы пропускаются</span></div>
 </div>
-<div class="metric-inline">
-<b>5 000</b>
-<span>строк за один импорт</span>
-</div>
-<div class="metric-inline">
-<b>Без дублей</b>
-<span>повторные номера пропускаются</span>
-</div>
-</div>
+{% if recent_imports %}
+<section class="card">
+  <div class="card-head"><h2>Последние импорты</h2><span class="muted small">в текущем запуске приложения</span></div>
+  <div class="stack">
+    {% for item in recent_imports %}<a href="/import/jobs/{{ item.id }}">{{ item.label }} · {{ item.result.processed }}/{{ item.result.total }} · {{ 'идёт проверка' if item.status == 'running' else 'завершён' if item.status == 'done' else 'остановлен' if item.status == 'stopped' else 'ошибка' }}</a>{% endfor %}
+  </div>
+</section>
+{% endif %}
 <div class="workspace-grid">
-<div class="workspace-main">
-<section class="card">
-<div class="card-head">
-<div>
-<span class="section-kicker">Способ 01</span>
-<h2>Вставить номера</h2>
-</div>
-<span class="pill">Без файла</span>
-</div>
-<form method="post" action="/import/manual" class="stack">
-<label>Список номеров<textarea name="numbers" rows="10" data-char-count required placeholder="+79991234567
-+79997654321, Мария
-89993332211; Алексей
-+79994445566&#9;Ольга">
-</textarea>
-</label>
-<div class="grid-2">
-<label>Источник (метка)<input name="source" value="manual" placeholder="например: сайт-заявки">
-</label>
-<p class="section-note">Один номер в строке. Имя — после запятой, точки с запятой или табуляции.</p>
-</div>
-<div class="action-bar">
-<button class="btn primary" type="submit">Добавить номера</button>
-<span class="muted small">Можно вставить столбцы из Excel</span>
-</div>
-</form>
-</section>
-</div>
-<aside class="workspace-side">
-<section class="card">
-<div class="card-head">
-<div>
-<span class="section-kicker">Способ 02</span>
-<h2>Загрузить файл</h2>
-</div>
-</div>
-<form method="post" action="/import" enctype="multipart/form-data" class="stack">
-<label>CSV, XLSX, XLSM или TXT<input type="file" name="file" accept=".csv,.xlsx,.xlsm,.txt" required>
-</label>
-<label>Источник (метка)<input name="source" value="upload" placeholder="например: сайт-заявки">
-</label>
-<button class="btn primary" type="submit">Импортировать файл</button>
-</form>
-</section>
-<section class="card">
-<div class="card-head">
-<h2>Образец CSV</h2>
-<button class="btn ghost sm" type="button" data-copy="phone,name&#10;+79991234567,Иван&#10;+79997654321,Мария">Копировать</button>
-</div>
-<pre class="code">phone,name
-+79991234567,Иван
-+79997654321,Мария</pre>
-<p class="section-note">Первый столбец — телефон, второй — имя.</p>
-</section>
-</aside>
+  <div class="workspace-main">
+    <section class="card">
+      <div class="card-head">
+        <div><span class="section-kicker">Способ 01</span><h2>Вставить группы</h2></div>
+        <span class="pill">Без файла</span>
+      </div>
+      <form method="post" action="/import/manual" class="stack">
+        {{ account_picker('manual-account') }}
+        <label>Список групп<textarea name="groups" rows="10" data-char-count required placeholder="https://t.me/example_group
+@another_group
+third_group; Название группы; ru">{{ groups|default('') }}</textarea></label>
+        <p class="section-note">Одна группа в строке. Можно вставить столбцы из Excel: ссылка, название, язык. Название и язык необязательны.</p>
+        <div class="action-bar">
+          <button class="btn primary" type="submit" {% if not connected_ids %}disabled{% endif %}>Импортировать группы</button>
+          <span class="muted small">Проверка идёт в фоне</span>
+        </div>
+      </form>
+    </section>
+  </div>
+  <aside class="workspace-side">
+    <section class="card">
+      <div class="card-head"><div><span class="section-kicker">Способ 02</span><h2>Загрузить файл</h2></div></div>
+      <form method="post" action="/import" enctype="multipart/form-data" class="stack">
+        {{ account_picker('file-account') }}
+        <label>TXT, CSV, XLSX или XLSM<input type="file" name="file" accept=".txt,.csv,.xlsx,.xlsm" required></label>
+        <p class="section-note">До 10 МБ. В Excel читается первый лист.</p>
+        <button class="btn primary" type="submit" {% if not connected_ids %}disabled{% endif %}>Импортировать файл</button>
+      </form>
+    </section>
+    <section class="card">
+      <div class="card-head">
+        <h2>Образец CSV</h2>
+        <button class="btn ghost sm" type="button" data-copy="group,title,lang&#10;https://t.me/example_group,Название группы,ru&#10;@another_group,Another group,en">Копировать</button>
+      </div>
+      <pre class="code">group,title,lang
+https://t.me/example_group,Название группы,ru
+@another_group,Another group,en</pre>
+      <p class="section-note">Достаточно одного столбца <code>group</code> со ссылками или usernames.</p>
+    </section>
+  </aside>
 </div>
 <details class="help-panel">
-<summary>Форматы, кодировки и подготовка списка</summary>
-<ul class="hints">
-<li>
-<b>Вручную:</b> один номер в строке — этого достаточно. Имя добавляется после запятой: <code>+79991234567, Иван</code>.</li>
-<li>
-<b>Excel:</b> подойдёт <code>.xlsx</code> и <code>.xlsm</code>. Старый <code>.xls</code> сохраните как <code>.xlsx</code> или CSV.</li>
-<li>
-<b>CSV/TXT:</b> разделители <code>,</code>, <code>;</code> и табуляция; кодировки UTF-8 и Windows-1251.</li>
-<li>Заголовки <code>phone</code>, <code>телефон</code>, <code>номер</code>, <code>name</code> и <code>имя</code> распознаются автоматически.</li>
-<li>Номера нормализуются с учётом региона из настроек. Дубликаты и битые строки отбрасываются.</li>
-</ul>
+  <summary>Форматы и проверка групп</summary>
+  <ul class="hints">
+    <li><b>Публичные группы:</b> <code>https://t.me/username</code>, <code>t.me/username</code>, <code>@username</code> или <code>username</code>.</li>
+    <li><b>Закрытые группы:</b> ссылка-приглашение подходит, если выбранный аккаунт уже состоит в группе. Импорт не вступает в группы.</li>
+    <li><b>Таблицы:</b> необязательные колонки <code>title</code> (название) и <code>lang</code> (код языка, например <code>ru</code> или <code>en</code>).</li>
+    <li><b>CSV/TXT:</b> разделители <code>,</code>, <code>;</code> и табуляция; кодировки UTF-8 и Windows-1251. Старый <code>.xls</code> сохраните как <code>.xlsx</code> или CSV.</li>
+    <li>Пользователи, боты и каналы не добавляются. Повторные группы определяются по Telegram ID.</li>
+    <li>Добавленные группы получают статус «ожидает». Откройте список чатов, проверьте их и одобрите нужные для автосендера. Оценка ИИ при импорте не выполняется.</li>
+  </ul>
 </details>
 {% endblock %}

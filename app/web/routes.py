@@ -80,7 +80,7 @@ from ..services.broadcast import (
     stop_queue,
 )
 from ..services.events import log_event
-from ..services.importer import import_from_text, import_leads
+from ..services import importer
 from ..services.notifier import notifier
 from ..services.stats import ai_stats, daily_series, today_stats
 from ..services.store import (
@@ -1594,60 +1594,98 @@ def profile_media(filename: str):
 # --------------------------------------------------------------------------- #
 @protected.get("/import")
 def import_page(request: Request):
-    return page(request, "import.html")
+    return _import_form(request)
+
+
+def _import_form(request: Request, **context):
+    with SessionLocal() as db:
+        accounts = list(db.scalars(select(Account).order_by(Account.id)).all())
+    return page(request, "import.html", accounts=accounts,
+                connected_ids=set(manager.connected_account_ids()),
+                recent_imports=list(importer.jobs.values())[-5:][::-1], **context)
+
+
+def _import_account(account_id: str) -> int:
+    if not account_id.isdigit():
+        raise ValueError("Выберите подключённый аккаунт для проверки групп")
+    value = int(account_id)
+    with SessionLocal() as db:
+        if db.get(Account, value) is None:
+            raise ValueError("Аккаунт не найден")
+    if not manager.is_connected(value):
+        raise ValueError("Подключите выбранный Telegram-аккаунт")
+    return value
 
 
 @protected.post("/import")
 async def import_submit(
     request: Request,
     file: UploadFile = File(...),
-    source: str = Form("upload"),
+    account_id: str = Form(""),
 ):
-    raw = await file.read()
-    filename = file.filename or "leads.csv"
-    if not raw:
-        return page(request, "import.html", error="Файл пустой")
-    if len(raw) > 10 * 1024 * 1024:
-        return page(request, "import.html", error="Файл больше 10 МБ")
-
-    result = import_leads(filename, raw, source.strip() or "upload")
-    return _import_done(request, result, filename)
+    filename = file.filename or "groups.csv"
+    try:
+        selected = _import_account(account_id)
+        raw = await file.read(10 * 1024 * 1024 + 1)
+        if not raw:
+            raise ValueError("Файл пустой")
+        if len(raw) > 10 * 1024 * 1024:
+            raise ValueError("Файл больше 10 МБ")
+        try:
+            rows = await asyncio.to_thread(lambda: importer.parse_rows(importer.read_table(filename, raw)))
+        except Exception as exc:
+            raise ValueError(f"Не удалось прочитать файл: {exc}") from exc
+        if not rows:
+            raise ValueError("Файл не содержит групп")
+        job = importer.start_import(rows, selected, filename)
+        return go(f"/import/jobs/{job.id}")
+    except ValueError as exc:
+        return _import_form(request, error=str(exc), selected_account_id=account_id)
+    finally:
+        await file.close()
 
 
 @protected.post("/import/manual")
-def import_manual(
+async def import_manual(
     request: Request,
-    numbers: str = Form(""),
-    source: str = Form("manual"),
+    groups: str = Form(""),
+    account_id: str = Form(""),
 ):
-    text = (numbers or "").strip()
-    if not text:
-        return page(request, "import.html", error="Вставьте хотя бы один номер")
-    if len(text) > 500_000:
-        return page(request, "import.html", error="Слишком большой список — разбейте на части")
+    try:
+        selected = _import_account(account_id)
+        text = groups.strip()
+        if not text:
+            raise ValueError("Вставьте хотя бы одну ссылку на группу")
+        if len(text) > 500_000:
+            raise ValueError("Слишком большой список — разбейте на части")
+        rows = importer.parse_text(text)
+        if not rows:
+            raise ValueError("Список не содержит групп")
+        job = importer.start_import(rows, selected, "Ручной ввод")
+        return go(f"/import/jobs/{job.id}")
+    except ValueError as exc:
+        return _import_form(request, error=str(exc), groups=groups,
+                            selected_account_id=account_id)
 
-    result = import_from_text(text, source.strip() or "manual")
-    return _import_done(request, result, "Ручной ввод")
+
+@protected.get("/import/jobs/{job_id}")
+def import_job_page(request: Request, job_id: str):
+    job = importer.jobs.get(job_id)
+    if job is None:
+        return go("/import?err=" + quote("Отчёт импорта недоступен после перезапуска; добавленные группы находятся в парсере"))
+    if job.status == "running":
+        return page(request, "import_progress.html", job=job)
+    return page(request, "import_result.html", result=job.result,
+                filename=job.label, shown=job.result.rows[:100], import_job=job)
 
 
-def _import_done(request: Request, result, label: str):
-    log_event(
-        "import",
-        f"Импорт {label}: добавлено {result.added}, дубли {result.duplicates}, ошибок {result.invalid}",
-    )
-    notifier.send_bg(
-        f"📥 <b>Импорт лидов</b> · {html.escape(label)}\n"
-        f"Добавлено: <b>{result.added}</b>\n"
-        f"Дубликатов: {result.duplicates}\n"
-        f"Некорректных: {result.invalid}"
-    )
-    return page(
-        request,
-        "import_result.html",
-        result=result,
-        filename=label,
-        shown=result.rows[:200],
-    )
+@protected.post("/import/jobs/{job_id}/stop")
+async def import_job_stop(job_id: str):
+    job = importer.jobs.get(job_id)
+    if job and job.task and not job.task.done():
+        job.task.cancel()
+        await asyncio.gather(job.task, return_exceptions=True)
+    return go(f"/import/jobs/{job_id}")
 
 
 # --------------------------------------------------------------------------- #
@@ -1828,7 +1866,7 @@ def parser_page(
         jobs = list(
             db.scalars(select(ParseJob).order_by(ParseJob.id.desc()).limit(20)).all()
         )
-        current = db.get(ParseJob, job_id) if job_id else (jobs[0] if jobs else None)
+        current = (db.get(ParseJob, job_id) if job_id else None) if job_id is not None else (jobs[0] if jobs else None)
 
         stmt = select(ParsedChat)
         if current is not None:
@@ -1872,6 +1910,7 @@ def parser_page(
         rewrites=rewrites,
         state=parser.state.as_dict(),
         ai_ready=ai.configured(),
+        chats_base=f"/parser?job_id={current.id if current else 0}",
         status_label=_parser_status_label,
     )
 

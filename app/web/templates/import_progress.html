@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Импорт групп · Провод{% endblock %}
+{% block content %}
+<div class="page-head"><div><span class="section-kicker">Группы / Импорт</span><h1>Проверяем группы</h1><p class="muted">{{ job.label }} · аккаунт #{{ job.account_id }}</p></div><a class="btn ghost" href="/parser?job_id=0#chats">Открыть группы →</a></div>
+<section class="card stack" aria-live="polite">
+  <h2>{{ job.result.processed }} из {{ job.result.total }}</h2>
+  <p>Добавлено: {{ job.result.added }} · дубликатов: {{ job.result.duplicates }} · ошибок: {{ job.result.invalid }}</p>
+  <p class="muted">Проверка продолжится, если вы уйдёте с этой страницы. Добавленные группы уже доступны в парсере и ожидают одобрения.</p>
+  <form method="post" action="/import/jobs/{{ job.id }}/stop"><button class="btn ghost" type="submit">Остановить импорт</button></form>
+  <a class="link" href="/import/jobs/{{ job.id }}">Обновить прогресс</a>
+</section>
+<script>setInterval(function () { if (window.provodPanel) window.provodPanel.requestRefresh(); else window.location.reload(); }, 2500);</script>
+{% endblock %}

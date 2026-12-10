@@ -6,9 +6,9 @@
   <div>
     <span class="section-kicker">Источники</span>
     <h1>Парсер чатов</h1>
-    <p class="muted">Глобальный поиск групп, оценка и быстрый отбор чатов.</p>
+    <p class="muted">Глобальный поиск, импорт групп и отбор чатов для отправки.</p>
   </div>
-  <div class="head-actions"><a class="btn ghost sm" href="/group-campaigns">Автосендер</a><a class="btn primary sm" href="#new-job">+ Задание</a>
+  <div class="head-actions"><a class="btn ghost sm" href="/import">Импорт групп</a><a class="btn ghost sm" href="/group-campaigns">Автосендер</a><a class="btn primary sm" href="#new-job">+ Задание</a>
     {% if state.running %}
     <span class="pill live">{{ state.message or 'работает' }}</span>
     <form method="post" action="/parser/stop">
@@ -30,7 +30,7 @@
   <div class="stat">
     <div class="stat-top"><span class="stat-label">Ожидают</span></div>
     <span class="stat-value">{{ counts.get('pending', 0) }}</span>
-    <span class="stat-note">прошли порог ИИ</span>
+    <span class="stat-note">ждут ручного отбора</span>
   </div>
   <div class="stat">
     <div class="stat-top"><span class="stat-label">Одобрены</span></div>
@@ -40,7 +40,7 @@
   <div class="stat accent">
     <div class="stat-top"><span class="stat-label">Отклонены</span></div>
     <span class="stat-value">{{ counts.get('rejected', 0) }}</span>
-    <span class="stat-note">низкий балл</span>
+    <span class="stat-note">исключены из отправки</span>
   </div>
   <div class="stat">
     <div class="stat-top"><span class="stat-label">Отправлено</span></div>
@@ -207,16 +207,19 @@
   </div>
   {% endif %}
 </section>
+{% endif %}
 
-<section class="card">
+<section class="card" id="chats">
   <div class="card-head">
-    <h2>Найденные чаты</h2>
+    <h2>{{ 'Чаты задания' if job else 'Все чаты' }}</h2>
     <span class="muted small">{{ total }} в выборке · языки: {% for lang, count in languages.items() %}{{ lang }} {{ count }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
   </div>
+  <p class="section-note">Импортированные группы отмечены «без оценки ИИ». Проверьте их перед одобрением: для них действует ручной отбор, а не порог балла автосендера.</p>
 
   <div class="filter-row">
-    {% set base = '/parser?job_id=' ~ job.id %}
-    <a class="filter {{ 'active' if status_filter == 'all' }}" href="{{ base }}">Все</a>
+    {% set base = chats_base %}
+    <a class="filter {{ 'active' if not job }}" href="/parser?job_id=0#chats">Все чаты</a>
+    <a class="filter {{ 'active' if status_filter == 'all' }}" href="{{ base }}#chats">Все статусы</a>
     <a class="filter {{ 'active' if status_filter == 'pending' }}" href="{{ base }}&status=pending">Ожидают ({{ counts.get('pending', 0) }})</a>
     <a class="filter {{ 'active' if status_filter == 'approved' }}" href="{{ base }}&status=approved">Одобрены ({{ counts.get('approved', 0) }})</a>
     <a class="filter {{ 'active' if status_filter == 'rejected' }}" href="{{ base }}&status=rejected">Отклонены ({{ counts.get('rejected', 0) }})</a>
@@ -224,7 +227,7 @@
   </div>
 
   <form method="post" action="/parser/chats/mark" data-batch-form="chat_ids">
-    <input type="hidden" name="back" value="/parser?job_id={{ job.id }}&status={{ status_filter }}">
+    <input type="hidden" name="back" value="{{ base }}&status={{ status_filter }}#chats">
     <div class="data-toolbar"><label class="check-row"><input type="checkbox" data-select-all="chat_ids"> Выбрать все</label><span class="muted small" data-selection-count="chat_ids">0 выбрано</span></div>
     <div class="table-wrap">
     <table class="table">
@@ -246,18 +249,18 @@
           <td><span class="lang-badge {{ 'high' if chat.score >= 70 else 'mid' if chat.score >= 45 else 'low' }}">{{ chat.lang or '—' }}</span></td>
           <td class="muted small">{{ chat.topic or '—' }}</td>
           <td>
-            <div class="score-bar">
+            {% if chat.source == 'import' %}<span class="chip">без оценки ИИ</span>{% else %}<div class="score-bar">
               <span class="track"><span class="fill" style="width: {{ chat.score }}%"></span></span>
               <span class="num">{{ chat.score }}</span>
-            </div>
+            </div>{% endif %}
             {% if chat.reason %}<small class="muted">{{ chat.reason }}</small>{% endif %}
           </td>
           <td class="mono faint">{{ chat.members }}</td>
-          <td class="small"><div>{{ chat.last_activity_at|dt }}</div><small class="muted">{{ chat.recent_messages }} сообщений · {{ chat.unique_authors }} авторов за 7 дн. в выборке</small></td>
+          <td class="small">{% if chat.source == 'import' %}<span class="muted">не проверялась</span>{% else %}<div>{{ chat.last_activity_at|dt }}</div><small class="muted">{{ chat.recent_messages }} сообщений · {{ chat.unique_authors }} авторов за 7 дн. в выборке</small>{% endif %}</td>
           <td>{{ chip(chat.status) }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="8"><div class="empty-state"><strong>Чатов пока нет</strong><p class="muted">Запустите задание и вернитесь к этому списку для отбора.</p></div></td></tr>
+        <tr><td colspan="8"><div class="empty-state"><strong>Чатов пока нет</strong><p class="muted">Запустите поиск или импортируйте группы, чтобы отобрать аудиторию.</p><a class="btn primary sm" href="/import">Импорт групп</a></div></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -287,9 +290,8 @@
   {% endif %}
   </form>
 
-  {{ pager('/parser?job_id=' ~ job.id ~ '&status=' ~ status_filter, page_number, pages) }}
+  {{ pager(base ~ '&status=' ~ status_filter, page_number, pages) }}
 </section>
-{% endif %}
 
 {% if state.running %}
 <script>

@@ -447,6 +447,7 @@ class ParsedChat(Base):
     __tablename__ = "parsed_chats"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(16), default="parser", index=True)
     job_id: Mapped[int | None] = mapped_column(
         ForeignKey("parse_jobs.id", ondelete="SET NULL"), nullable=True, index=True
     )

@@ -73,6 +73,9 @@ try:  # Telethon импортируется лениво, чтобы панел�
     except ImportError:  # pragma: no cover - зависит от версии Telethon
         from telethon.tl.functions.messages import ResolveUsernameRequest
     from telethon.tl.types import (
+        Channel,
+        Chat,
+        ChatInviteAlready,
         InputPeerChannel,
         InputPeerChat,
         InputPeerUser,
@@ -102,6 +105,9 @@ except Exception as exc:  # noqa: BLE001
     InputPhoneContact = None  # type: ignore[assignment]
     PeerUser = None  # type: ignore[assignment]
     User = None  # type: ignore[assignment]
+    Channel = ()  # type: ignore[assignment]
+    Chat = ()  # type: ignore[assignment]
+    ChatInviteAlready = ()  # type: ignore[assignment]
     FloodWaitError = ()  # type: ignore[assignment]
     PasswordHashInvalidError = ()  # type: ignore[assignment]
     PhoneCodeExpiredError = ()  # type: ignore[assignment]
@@ -1356,6 +1362,65 @@ class TelegramManager:
             "chat_type": kind,
         }
 
+    async def resolve_group_ref(self, account_id: int, ref: str) -> dict:
+        """Читает группу для импорта, не вступая и не отправляя сообщения.
+
+        Приглашение принимается только для группы, где аккаунт уже состоит:
+        временный просмотр по инвайту не даёт права отправлять сообщения.
+        ``ref`` уже нормализован импортёром: @username, +hash или Telegram ID.
+        """
+        runtime = self.runtime(account_id)
+        client = runtime.client
+        if not runtime.connected or client is None:
+            raise RuntimeError("Telegram-аккаунт не подключён")
+        value = (ref or "").strip()
+        if not value:
+            raise ValueError("пустая ссылка на группу")
+        async with runtime.send_lock:
+            try:
+                if value.startswith("+"):
+                    checked = await client(CheckChatInviteRequest(value[1:]))
+                    if not isinstance(checked, ChatInviteAlready):
+                        raise ValueError("Для приватной группы аккаунт должен уже быть участником")
+                    chat = checked.chat
+                else:
+                    target = int(value) if value.lstrip("-").isdigit() else value
+                    chat = await client.get_entity(target)
+            except FloodWaitError:
+                # Импортёр приостанавливает пакет; не маскируем ограничение
+                # как ошибку одной строки и не продолжаем запросы к Telegram.
+                raise
+            except RPCError as exc:
+                raise RuntimeError(f"группа не разрешилась: {type(exc).__name__}: {exc}") from exc
+
+        is_channel = isinstance(chat, Channel)
+        if not (is_channel or isinstance(chat, Chat)):
+            raise ValueError("По ссылке найдена не группа или нет доступа к группе")
+        if is_channel and (getattr(chat, "broadcast", False) or not getattr(chat, "megagroup", False)):
+            raise ValueError("По ссылке найден канал, а не группа")
+        if getattr(chat, "deactivated", False) or getattr(chat, "kicked", False):
+            raise ValueError("Группа недоступна или больше не активна")
+        access_hash = getattr(chat, "access_hash", None)
+        if is_channel and (access_hash is None or getattr(chat, "min", False)):
+            raise ValueError("Telegram не вернул полный доступ к группе")
+        can_write = not any(
+            bool(getattr(getattr(chat, rights, None), flag, False))
+            for rights in ("banned_rights", "default_banned_rights")
+            for flag in ("view_messages", "send_messages", "send_plain")
+        )
+        return {
+            # У обычных групп нет access_hash: отрицательный marked ID
+            # не даст Telethon спутать группу с пользователем с тем же ID.
+            "chat_id": int(chat.id) if is_channel else -int(chat.id),
+            "access_hash": access_hash,
+            "title": chat.title,
+            "username": getattr(chat, "username", None),
+            "kind": "group",
+            "members": max(0, int(getattr(chat, "participants_count", 0) or 0)),
+            "can_write": can_write,
+            "joined": not bool(getattr(chat, "left", False)),
+        }
+
     async def search_chats(
         self, account_id: int, query: str, limit: int = 40, *, groups_only: bool = True
     ) -> list[dict]:
@@ -1408,7 +1473,7 @@ class TelegramManager:
             if getattr(chat, "deactivated", False) or getattr(chat, "kicked", False):
                 continue
             found[key] = {
-                "chat_id": key[1],
+                "chat_id": -key[1] if key[0] == "chat" else key[1],
                 "access_hash": getattr(chat, "access_hash", None),
                 "title": chat.title,
                 "username": getattr(chat, "username", None),

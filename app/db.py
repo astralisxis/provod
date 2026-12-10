@@ -194,6 +194,7 @@ def _migrate_schema() -> None:
         tables,
         "parsed_chats",
         {
+            "source": "VARCHAR(16) NOT NULL DEFAULT 'parser'",
             "last_activity_at": "DATETIME",
             "recent_messages": "INTEGER NOT NULL DEFAULT 0",
             "unique_authors": "INTEGER NOT NULL DEFAULT 0",

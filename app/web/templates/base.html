@@ -36,7 +36,7 @@
       <nav class="side-nav">
         <a data-nav href="/" class="{{ 'active' if section == 'dashboard' }}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg> Обзор</a>
         <a data-nav href="/leads" class="{{ 'active' if section == 'leads' }}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6M19 20v-2a6 6 0 0 0-2-4"/></svg> Лиды</a>
-        <a data-nav href="/import" class="{{ 'active' if section == 'import' }}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg> Импорт</a>
+        <a data-nav href="/import" class="{{ 'active' if section == 'import' }}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg> Импорт групп</a>
       </nav>
     </div>
     <div class="nav-group">
@@ -67,12 +67,12 @@
   <div class="app-main">
     <header class="topline">
       <button class="menu-btn" id="menu-btn" type="button" aria-label="Открыть меню" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
-      <div class="breadcrumb"><b>{{ 'Обзор' if section == 'dashboard' else 'Аккаунты' if section == 'accounts' else 'Паки' if section == 'profiles' else 'Лиды' if section == 'leads' else 'Рассылки' if section == 'campaigns' else 'Шаблоны' if section == 'templates' else 'Ответы' if section == 'replies' else 'Парсер чатов' if section == 'parser' else 'Автосендер' if section == 'groups' else 'ИИ-диалоги' if section == 'ai' else 'Импорт' if section == 'import' else 'Настройки' }}</b><span>/</span><span>Провод ops</span></div>
+      <div class="breadcrumb"><b>{{ 'Обзор' if section == 'dashboard' else 'Аккаунты' if section == 'accounts' else 'Паки' if section == 'profiles' else 'Лиды' if section == 'leads' else 'Рассылки' if section == 'campaigns' else 'Шаблоны' if section == 'templates' else 'Ответы' if section == 'replies' else 'Парсер чатов' if section == 'parser' else 'Автосендер' if section == 'groups' else 'ИИ-диалоги' if section == 'ai' else 'Импорт групп' if section == 'import' else 'Настройки' }}</b><span>/</span><span>Провод ops</span></div>
       <div class="topline-right">
         <button class="command-trigger" id="command-trigger" type="button" aria-haspopup="dialog" aria-label="Перейти к разделу"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M7.5 10.5h6m-3-3v6"/></svg><span>Перейти к разделу</span><kbd>Ctrl K</kbd></button>
         <span class="toolbar-divider"></span>
         <button class="icon-btn" id="density-toggle" type="button" aria-label="Переключить плотность" title="Плотный режим" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4h14M3 8h14M3 12h14M3 16h14"/></svg></button>
-        <a class="btn ghost sm" href="/import">Импорт</a>
+        <a class="btn ghost sm" href="/import">Импорт групп</a>
         <a class="btn primary sm" href="/campaigns">+ Рассылка</a>
       </div>
     </header>
@@ -95,7 +95,7 @@
   <nav class="command-results" id="command-results">
     <a href="/" data-command><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Обзор</span><small>dashboard</small></a>
     <a href="/leads" data-command><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6M19 20v-2a6 6 0 0 0-2-4"/></svg><span>Лиды</span><small>leads</small></a>
-    <a href="/import" data-command><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg><span>Импорт номеров</span><small>import</small></a>
+    <a href="/import" data-command><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg><span>Импорт групп</span><small>import groups</small></a>
     <a href="/campaigns" data-command><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 18-7-7 18-3-8-8-3Zm8 3L21 3"/></svg><span>Рассылки</span><small>campaigns</small></a>
     <a href="/templates" data-command><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5V3Zm10 0v5h4M8 12h8m-8 4h6"/></svg><span>Шаблоны</span><small>templates</small></a>
     <a href="/accounts" data-command><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/></svg><span>Telegram-аккаунты</span><small>accounts</small></a>

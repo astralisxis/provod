@@ -110,7 +110,7 @@ def test_existing_database_gains_filter_defaults_and_activity_columns(tmp_path, 
         chat = conn.execute(text("SELECT * FROM parsed_chats")).mappings().one()
         assert dict(job) == {"id": 5, "max_inactive_days": 7, "min_recent_messages": 5,
                              "min_unique_authors": 3, "exclude_official": 1}
-        assert dict(chat) == {"id": 6, "last_activity_at": None, "recent_messages": 0, "unique_authors": 0}
+        assert dict(chat) == {"id": 6, "source": "parser", "last_activity_at": None, "recent_messages": 0, "unique_authors": 0}
     engine.dispose()
 
 

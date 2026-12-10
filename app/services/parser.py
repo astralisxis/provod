@@ -24,7 +24,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from ..db import SessionLocal
 from ..models import (
@@ -479,10 +479,16 @@ def _save_chat(
     if chat_id is None:
         return
     with SessionLocal() as db:
-        existing = db.scalar(
-            select(ParsedChat).where(ParsedChat.chat_id == int(chat_id))
-        )
+        identity = ParsedChat.chat_id == int(chat_id)
+        if int(chat_id) < 0:
+            identity = or_(identity, (
+                (ParsedChat.chat_id == -int(chat_id))
+                & ParsedChat.access_hash.is_(None)
+                & ParsedChat.username.is_(None)
+            ))
+        existing = db.scalar(select(ParsedChat).where(identity))
         row = existing or ParsedChat(chat_id=int(chat_id))
+        row.source = "parser"
         row.job_id = job_id
         row.account_id = account_id
         row.access_hash = item.get("access_hash")
@@ -557,6 +563,10 @@ async def _join_one(chat_pk: int, account_id: int) -> None:
         chat = db.get(ParsedChat, chat_pk)
         if chat is None or chat.chat_id is None:
             raise ValueError("чат не найден")
+        if chat.source == "import" and not chat.username and chat.account_id != account_id:
+            raise ValueError("Для закрытой группы выберите аккаунт импорта")
+        if chat.joined and chat.joined_by == account_id:
+            return
         chat_id = chat.chat_id
         access_hash = chat.access_hash
         username = chat.username
@@ -602,7 +612,7 @@ def available_for_send(min_score: int, langs: list[str]) -> list[ParsedChat]:
         stmt = select(ParsedChat).where(
             ParsedChat.status == CHAT_APPROVED,
             ParsedChat.can_write.is_(True),
-            ParsedChat.score >= max(0, min(100, int(min_score))),
+            or_(ParsedChat.source == "import", ParsedChat.score >= max(0, min(100, int(min_score)))),
         )
         if langs:
             stmt = stmt.where(ParsedChat.lang.in_(langs))

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "provod"
 version = "0.1.0"
-description = "Панель рассылки и диалогов Telegram: импорт лидов без поиска и сверки номеров"
+description = "Панель рассылки и диалогов Telegram: поиск и импорт групп"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.115,<1.0",
