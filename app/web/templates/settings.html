@@ -7,11 +7,11 @@
     <h1>Настройки</h1>
     <p class="muted">Лимиты, уведомления, стоп-слова и поведение ИИ.</p>
   </div>
-  <button class="btn primary" type="submit" form="settings-form">Сохранить настройки</button>
+  <button class="btn primary" type="submit" form="settings-form">Сохранить общие настройки</button>
 </div>
 
 <form method="post" action="/settings" class="stack" id="settings-form">
-  <div class="overview-strip"><div class="metric-inline"><span class="muted">Часовой пояс</span><strong>{{ timezone }}</strong></div><div class="metric-inline"><span class="muted">Общая отправка</span><strong>{{ 'Разрешена' if values.autosend_enabled == '1' else 'Остановлена' }}</strong></div><div class="quick-links"><a href="#sending-settings">Отправка</a><a href="#behavior-settings">Поведение</a><a href="/ai">ИИ-диалоги</a></div></div>
+  <div class="overview-strip"><div class="metric-inline"><span class="muted">Часовой пояс</span><strong>{{ timezone }}</strong></div><div class="metric-inline"><span class="muted">Общая отправка</span><strong>{{ 'Разрешена' if values.autosend_enabled == '1' else 'Остановлена' }}</strong></div><div class="quick-links"><a href="#sending-settings">Отправка</a><a href="#behavior-settings">Поведение</a><a href="#ai-dialog-settings">Промпт и шаги ИИ</a><a href="/ai">ИИ-диалоги</a></div></div>
   <div class="cols">
     <section class="card" id="sending-settings">
       <div class="card-head"><h2>Отправка</h2><span class="muted small">по умолчанию для новых рассылок</span></div>
@@ -77,8 +77,45 @@
   </section>
 
   <div class="actions">
-    <button class="btn primary" type="submit">Сохранить настройки</button>
+    <button class="btn primary" type="submit">Сохранить общие настройки</button>
     <a class="btn ghost" href="/settings">Сбросить изменения</a>
   </div>
 </form>
+
+<section class="card" id="ai-dialog-settings" style="margin-top:20px">
+  <div class="card-head"><h2>Промпт и сценарий ИИ</h2><span class="muted small">для всех ИИ-диалогов</span></div>
+  <p class="muted">Выберите «Свой сценарий», чтобы управлять ролью ИИ, порядком шагов и манерой общения. Встроенный сценарий использует прежний алгоритм.</p>
+  {% if dialog_policy_error %}<div class="flash err" role="alert">{{ dialog_policy_error }}</div>{% endif %}
+  <form method="post" action="/settings/ai-dialog" class="stack" id="ai-dialog-form">
+    <label for="ai-dialog-mode">Сценарий диалога
+      <select name="ai_dialog_mode" id="ai-dialog-mode" aria-describedby="ai-dialog-mode-note">
+        <option value="builtin" {% if dialog_policy_values.ai_dialog_mode == 'builtin' %}selected{% endif %}>Встроенный сценарий</option>
+        <option value="custom" {% if dialog_policy_values.ai_dialog_mode == 'custom' %}selected{% endif %}>Свой сценарий</option>
+      </select>
+    </label>
+    <p class="muted small" id="ai-dialog-mode-note">Поля ниже действуют в режиме «Свой сценарий». Инструкции можно сохранить заранее, оставив встроенный режим.</p>
+    <label for="ai-dialog-prompt">Основной промпт
+      <textarea name="ai_dialog_prompt" id="ai-dialog-prompt" rows="7" maxlength="{{ dialog_policy_limit }}" aria-describedby="ai-dialog-prompt-note">{{ dialog_policy_values.ai_dialog_prompt }}</textarea>
+    </label>
+    <p class="muted small" id="ai-dialog-prompt-note">Кто такой ИИ, от чьего лица отвечает и какую задачу решает. Факты об объявлении укажите в контексте шаблона.</p>
+    <label for="ai-dialog-steps">Шаги диалога
+      <textarea name="ai_dialog_steps" id="ai-dialog-steps" rows="8" maxlength="{{ dialog_policy_limit }}" aria-describedby="ai-dialog-steps-note">{{ dialog_policy_values.ai_dialog_steps }}</textarea>
+    </label>
+    <p class="muted small" id="ai-dialog-steps-note">Напишите порядок действий обычным текстом: что спросить, когда перейти к следующему шагу и в какой момент передать диалог оператору. Шаги управляют ответами; чтение сайтов и проверка кошельков в этом режиме автоматически не выполняются.</p>
+    <label for="ai-dialog-behavior">Поведение и стиль
+      <textarea name="ai_dialog_behavior" id="ai-dialog-behavior" rows="6" maxlength="{{ dialog_policy_limit }}" aria-describedby="ai-dialog-behavior-note">{{ dialog_policy_values.ai_dialog_behavior }}</textarea>
+    </label>
+    <p class="muted small" id="ai-dialog-behavior-note">Например: обращение на «вы», короткие ответы, один вопрос за раз, язык общения. В каждом поле — до {{ dialog_policy_limit }} символов; пустое поле использует исходные инструкции.</p>
+    <details class="form-section">
+      <summary>Когда применяются изменения</summary>
+      <p class="muted small">После сохранения новые инструкции применяются со следующего входящего сообщения, включая уже начатые диалоги ИИ. Диалог, взятый оператором, остаётся у него. ИИ получает текст отправленного шаблона, его контекст и историю переписки. В начатом диалоге сохраняются условия исходной рассылки.</p>
+    </details>
+    <div class="actions">
+      <button class="btn primary" type="submit">Сохранить сценарий ИИ</button>
+      <button class="btn ghost" type="submit" form="ai-dialog-reset-form">Восстановить встроенный сценарий</button>
+      <a class="btn ghost" href="/ai/test">Проверить в тестовом диалоге</a>
+    </div>
+  </form>
+  <form method="post" action="/settings/ai-dialog/reset" id="ai-dialog-reset-form"></form>
+</section>
 {% endblock %}

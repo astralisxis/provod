@@ -92,7 +92,7 @@ from ..services.store import (
     set_many,
 )
 from ..services.telegram import check_proxy_url, manager
-from ..services import ai, ai_dialog
+from ..services import ai, ai_dialog, dialog_policy
 from ..services.phone import normalize_phone
 from ..utils import from_local, fmt_dt, now_local, render_template as render_body, utcnow
 
@@ -558,12 +558,83 @@ def _settings_values() -> dict:
 
 @protected.get("/settings")
 def settings_page(request: Request):
-    return page(
+    return _settings_page(request)
+
+
+def _settings_page(
+    request: Request,
+    *,
+    policy_values: dict[str, str] | None = None,
+    policy_error: str = "",
+    status_code: int = 200,
+):
+    response = page(
         request,
         "settings.html",
         values=_settings_values(),
         timezone=settings.timezone,
+        dialog_policy_values=(
+            policy_values if policy_values is not None
+            else dialog_policy.form_values(all_settings())
+        ),
+        dialog_policy_limit=dialog_policy.MAX_INSTRUCTION_LENGTH,
+        dialog_policy_error=policy_error,
     )
+    response.status_code = status_code
+    return response
+
+
+@protected.post("/settings/ai-dialog")
+def settings_ai_dialog_save(
+    request: Request,
+    ai_dialog_mode: str = Form("builtin"),
+    ai_dialog_prompt: str = Form(""),
+    ai_dialog_steps: str = Form(""),
+    ai_dialog_behavior: str = Form(""),
+):
+    values = {
+        "ai_dialog_mode": ai_dialog_mode,
+        "ai_dialog_prompt": ai_dialog_prompt,
+        "ai_dialog_steps": ai_dialog_steps,
+        "ai_dialog_behavior": ai_dialog_behavior,
+    }
+    error = ""
+    if ai_dialog_mode not in {"builtin", "custom"}:
+        error = "Выберите встроенный или свой сценарий ИИ."
+    elif any(
+        len(value) > dialog_policy.MAX_INSTRUCTION_LENGTH
+        for key, value in values.items() if key != "ai_dialog_mode"
+    ):
+        error = (
+            "Каждое поле инструкций должно содержать не больше "
+            f"{dialog_policy.MAX_INSTRUCTION_LENGTH} символов. Настройки не сохранены."
+        )
+    if error:
+        return _settings_page(
+            request, policy_values=values, policy_error=error, status_code=422,
+        )
+
+    defaults = {
+        "ai_dialog_prompt": dialog_policy.DEFAULT_PROMPT,
+        "ai_dialog_steps": dialog_policy.DEFAULT_STEPS,
+        "ai_dialog_behavior": dialog_policy.DEFAULT_BEHAVIOR,
+    }
+    set_many({
+        "ai_dialog_mode": ai_dialog_mode,
+        **{key: values[key].strip() or default for key, default in defaults.items()},
+    })
+    return go("/settings?ok=" + quote("Сценарий ИИ сохранён") + "#ai-dialog-settings")
+
+
+@protected.post("/settings/ai-dialog/reset")
+def settings_ai_dialog_reset():
+    set_many({
+        "ai_dialog_mode": "builtin",
+        "ai_dialog_prompt": dialog_policy.DEFAULT_PROMPT,
+        "ai_dialog_steps": dialog_policy.DEFAULT_STEPS,
+        "ai_dialog_behavior": dialog_policy.DEFAULT_BEHAVIOR,
+    })
+    return go("/settings?ok=" + quote("Встроенный сценарий и инструкции восстановлены") + "#ai-dialog-settings")
 
 
 @protected.post("/settings")
