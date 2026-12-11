@@ -479,6 +479,7 @@ def _build_router():
             await message.answer("У вас нет активного диалога.")
             return
         ai_dialog.release_dialog(state.lead_id)
+        ai_dialog.resume_dialog(state.lead_id)
         await message.answer("🤖 Диалог вернулся ИИ.")
 
     @router.message(Command("ai"))
@@ -769,6 +770,7 @@ def _build_router():
         if not ai_dialog.release_dialog(lead_id):
             await callback.answer("Диалог не найден", show_alert=True)
             return
+        ai_dialog.resume_dialog(lead_id)
         await callback.answer("Возвращено ИИ")
         if callback.message:
             with suppress(Exception):

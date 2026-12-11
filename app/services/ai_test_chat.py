@@ -57,8 +57,9 @@ def _request_receipts(row: AiTestChat) -> list[dict]:
 
 def _decode_state(raw: str) -> ai_dialog.Dialog:
     data = json.loads(raw)
-    if data.get("last_ai_at"):
-        data["last_ai_at"] = datetime.fromisoformat(data["last_ai_at"])
+    for key in ("last_ai_at", "state_updated_at"):
+        if data.get(key):
+            data[key] = datetime.fromisoformat(data[key])
     names = {item.name for item in fields(ai_dialog.Dialog)}
     return ai_dialog.Dialog(**{key: value for key, value in data.items() if key in names})
 

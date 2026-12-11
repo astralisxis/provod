@@ -291,10 +291,12 @@ def ai_toggle(value: str = Form("1")):
 
 
 @protected.post("/ai/{lead_id}/release")
-def ai_release(lead_id: int):
+async def ai_release(lead_id: int):
     if not ai_dialog.release_dialog(lead_id):
         return go("/ai?err=" + quote("Диалог не найден"))
-    return go("/ai?ok=" + quote("Диалог возвращён ИИ"))
+    queued = ai_dialog.resume_dialog(lead_id)
+    message = "Диалог возвращён ИИ. Последнее сообщение поставлено на обработку." if queued else "Диалог возвращён ИИ. Если ИИ включён и ключ задан, он ответит на следующее сообщение."
+    return go("/ai?ok=" + quote(message))
 
 
 # --------------------------------------------------------------------------- #
@@ -453,6 +455,7 @@ def _settings_values() -> dict:
         "default_jitter_max": store.get("default_jitter_max", "120"),
         "stop_words": store.get("stop_words", settings.stop_words),
         "ai_enabled": store.get("ai_enabled", "1" if settings.ai_enabled else "0"),
+        "ai_reply_audit_enabled": store.get("ai_reply_audit_enabled", "0"),
     }
 
 
@@ -549,6 +552,7 @@ def settings_save(
     default_jitter_max: int = Form(120),
     stop_words: str = Form(""),
     ai_enabled: str = Form("0"),
+    ai_reply_audit_enabled: str = Form("0"),
 ):
     set_many(
         {
@@ -562,6 +566,7 @@ def settings_save(
             "default_jitter_max": str(max(default_jitter_min, default_jitter_max)),
             "stop_words": stop_words.strip(),
             "ai_enabled": "1" if ai_enabled == "1" else "0",
+            "ai_reply_audit_enabled": "1" if ai_reply_audit_enabled == "1" else "0",
         }
     )
     return go("/settings?ok=Настройки сохранены")

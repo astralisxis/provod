@@ -50,7 +50,7 @@
   <div class="stat">
     <div class="stat-top"><span class="stat-label">У оператора</span></div>
     <span class="stat-value">{{ ai.operator }}</span>
-    <span class="stat-note">взяты вручную</span>
+    <span class="stat-note">ожидают ответа человека</span>
   </div>
   <div class="stat">
     <div class="stat-top"><span class="stat-label">Пропущено</span></div>
@@ -84,8 +84,11 @@
           </td>
           <td>
             {{ stages.get(dialog.stage, dialog.stage) }}
-            {% if dialog.stage == 'operator' and not dialog.operator %}
-            <div class="faint">ждёт оператора</div>
+            {% if dialog.stage == 'operator' %}
+            <div class="faint">{{ 'оператор ведёт диалог' if dialog.operator else 'ждёт оператора' }} — ИИ на паузе</div>
+            {% endif %}
+            {% if dialog.skip_reason %}
+            <div class="faint">Причина: {{ dialog.skip_reason }}</div>
             {% endif %}
           </td>
           <td>{{ dialog.product or '—' }}</td>
@@ -102,7 +105,7 @@
             <div class="actions">
               {% if dialog.stage == 'operator' %}
               <form method="post" action="/ai/{{ dialog.lead_id }}/release">
-                <button class="btn ghost sm" type="submit">Вернуть ИИ</button>
+                <button class="btn ghost sm" type="submit">Вернуть ИИ и продолжить</button>
               </form>
               {% endif %}
               <span class="faint">{{ dialog.updated_at|dt('%d.%m %H:%M') }}</span>
@@ -113,6 +116,7 @@
       </tbody>
     </table>
     </div>
+    <p class="section-note">После передачи оператору ИИ перестаёт отвечать. Кнопка «Вернуть ИИ и продолжить» возобновляет сценарий и обработку последнего сообщения клиента.</p>
     {% else %}
     <div class="empty-state"><strong>Активных диалогов пока нет</strong><p class="muted">ИИ подключается, когда лид отвечает на рассылку.</p><a class="btn ghost sm" href="/campaigns">Открыть рассылки</a></div>
     {% endif %}

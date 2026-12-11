@@ -56,6 +56,11 @@
           <input type="checkbox" id="ai_enabled" name="ai_enabled" value="1" {% if values.ai_enabled == '1' %}checked{% endif %}>
           <label for="ai_enabled">ИИ ведёт диалоги с лидами (нужен AI_API_KEY)</label>
         </div>
+        <div class="check-row">
+          <input type="checkbox" id="ai_reply_audit_enabled" name="ai_reply_audit_enabled" value="1" {% if values.ai_reply_audit_enabled == '1' %}checked{% endif %} aria-describedby="ai-reply-audit-note">
+          <label for="ai_reply_audit_enabled">Все ответы ИИ в основной бот</label>
+        </div>
+        <p class="muted small" id="ai-reply-audit-note">Присылать сгенерированные ответы, включая отклонённые и не отправленные клиенту. В уведомлении будут текст, статус и причина блокировки. Настройка не разрешает отправку отклонённого ответа клиенту.</p>
         <div class="grid-2">
           <label>Время дайджеста
             <input name="digest_time" value="{{ values.digest_time }}" pattern="[0-2][0-9]:[0-5][0-9]" placeholder="21:00">

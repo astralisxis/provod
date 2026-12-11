@@ -17,6 +17,8 @@ class SettingsMarkup(HTMLParser):
         self.textareas: dict[str, str] = {}
         self.owners: dict[str, str] = {}
         self.selected: dict[str, str] = {}
+        self.checkboxes: dict[str, bool] = {}
+        self.checkbox_owners: dict[str, str] = {}
         self._form = None
         self._textarea = None
         self._select = None
@@ -35,6 +37,9 @@ class SettingsMarkup(HTMLParser):
             self._select = attrs.get("name")
         elif tag == "option" and self._select and "selected" in attrs:
             self.selected[self._select] = attrs.get("value")
+        elif tag == "input" and attrs.get("type") == "checkbox":
+            self.checkboxes[attrs["name"]] = "checked" in attrs
+            self.checkbox_owners[attrs["name"]] = self._form
 
     def handle_data(self, data):
         if self._textarea:
@@ -175,6 +180,32 @@ def test_saving_general_settings_preserves_ai_instructions(client):
     assert response.status_code == 303
     assert all(get_setting(key) == value for key, value in values.items())
     assert get_setting("default_daily_limit") == "23"
+
+
+def test_ai_reply_audit_is_opt_in_and_owned_by_general_settings_form(client):
+    markup = SettingsMarkup(client.get("/settings").text)
+    assert markup.checkboxes["ai_reply_audit_enabled"] is False
+    assert markup.checkbox_owners["ai_reply_audit_enabled"] == "/settings"
+
+
+def test_ai_reply_audit_can_be_enabled_then_unchecked_without_changing_instructions(client):
+    instructions = _instructions()
+    set_many(instructions)
+
+    response = client.post("/settings", data={"ai_enabled": "1", "ai_reply_audit_enabled": "1"})
+    assert response.status_code == 303
+    assert get_setting("ai_reply_audit_enabled") == "1"
+    assert SettingsMarkup(client.get("/settings").text).checkboxes["ai_reply_audit_enabled"] is True
+    assert all(get_setting(key) == value for key, value in instructions.items())
+
+    response = client.post("/settings/ai-dialog/reset")
+    assert response.status_code == 303
+    assert get_setting("ai_reply_audit_enabled") == "1"
+
+    response = client.post("/settings", data={"ai_enabled": "1"})
+    assert response.status_code == 303
+    assert get_setting("ai_reply_audit_enabled") == "0"
+    assert SettingsMarkup(client.get("/settings").text).checkboxes["ai_reply_audit_enabled"] is False
 
 
 @pytest.mark.parametrize("path", ["/settings/ai-dialog", "/settings/ai-dialog/reset"])

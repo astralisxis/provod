@@ -47,6 +47,7 @@ def _seed_dialog() -> int:
                     ' {"role": "lead", "text": "Да, есть. Доставка завтра."}]'
                 ),
                 ai_messages=3,
+                skip_reason="нужно подтвердить актуальные условия объявления",
             )
         )
         db.commit()
@@ -64,6 +65,26 @@ def test_ai_page_shows_stats_and_dialogs(client: TestClient):
     assert "Ноутбук Pro 14" in page.text
     assert "Да, есть. Доставка завтра." in page.text
     assert f"/ai/{lead_id}/release" in page.text
+    assert "ждёт оператора — ИИ на паузе" in page.text
+    assert "Причина: нужно подтвердить актуальные условия объявления" in page.text
+    assert "Вернуть ИИ и продолжить" in page.text
+
+
+def test_ai_page_distinguishes_taken_dialog_and_escapes_reason(client: TestClient):
+    lead_id = _seed_dialog()
+    with SessionLocal() as db:
+        state = db.query(DialogState).filter_by(lead_id=lead_id).one()
+        state.operator_chat_id = 12345
+        state.skip_reason = '<script>alert("reason")</script>'
+        db.commit()
+
+    page = client.get("/ai")
+
+    assert page.status_code == 200
+    assert "оператор ведёт диалог — ИИ на паузе" in page.text
+    assert "ждёт оператора — ИИ на паузе" not in page.text
+    assert "&lt;script&gt;" in page.text
+    assert '<script>alert("reason")</script>' not in page.text
 
 
 def test_ai_check_button_without_key(client: TestClient):

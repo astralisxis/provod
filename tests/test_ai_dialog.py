@@ -1131,7 +1131,7 @@ def test_group_offer_rate_question_hands_off_without_inventing_rate(monkeypatch)
     assert handoffs == ["нужно подтвердить актуальные условия объявления"]
 
 
-def test_group_offer_quotes_unit_rate_from_sent_template(monkeypatch):
+def test_group_offer_quotes_unit_rate_from_sent_template_and_keeps_dialog_active(monkeypatch):
     lead_id, phone = _group_inbound_lead()
     sent: list[str] = []
 
@@ -1145,7 +1145,7 @@ def test_group_offer_quotes_unit_rate_from_sent_template(monkeypatch):
         return True
 
     async def unexpected_ai(*_args, **_kwargs):
-        pytest.fail("Опубликованный диапазон нужно взять из шаблона")
+        pytest.fail("Опубликованный курс нужно взять из шаблона")
 
     handoffs: list[str] = []
     monkeypatch.setattr(ai_dialog.manager, "find_group_offer", fake_find_group_offer)
@@ -1165,8 +1165,180 @@ def test_group_offer_quotes_unit_rate_from_sent_template(monkeypatch):
     assert "диапазон" not in sent[0].lower()
     assert "актуальность" in sent[0].lower()
     assert "оператор" in sent[0].lower()
-    assert handoffs == ["нужно подтвердить актуальные условия объявления"]
+    assert handoffs == []
+    assert _state(lead_id).stage == DIALOG_NEGOTIATING
+    assert not _state(lead_id).skip_reason
+
+
+@pytest.mark.parametrize(
+    ("context", "incoming", "reply"),
+    [
+        (
+            "Курс 0.48 за 1$. Минимальная сумма — 1000 USDT.",
+            "Расскажите условия",
+            "Минимальная сумма: 1000 USDT. В объявлении указан курс 0,48 за 1$.",
+        ),
+        (
+            "В объявлении курс 0,48 за 1$.",
+            "Рассматриваю 1000 USDT",
+            "Вы рассматриваете 1000 USDT. В объявлении указан курс 0.48 за 1$.",
+        ),
+    ],
+    ids=["author_context_numbers", "client_amount_and_decimal_separator"],
+)
+def test_builtin_group_accepts_known_numbers_from_context_and_client(monkeypatch, context, incoming, reply):
+    lead_id, phone = _group_inbound_lead()
+    offer = {**_group_offer_context(), "ai_context": context}
+    sent = []
+    handoffs = []
+
+    async def find_offer(*_args):
+        return offer
+
+    async def complete(*_args, **_kwargs):
+        return SimpleNamespace(ok=True, as_json=lambda: {
+            "reply": reply, "handoff": False, "reason": "",
+        })
+
+    async def send(_account, _phone, text):
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(ai_dialog.manager, "find_group_offer", find_offer)
+    monkeypatch.setattr(ai_dialog.ai, "complete", complete)
+    monkeypatch.setattr(ai_dialog, "_send", send)
+    monkeypatch.setattr(ai_dialog, "_notify_handoff", lambda _dialog, reason: handoffs.append(reason))
+
+    asyncio.run(ai_dialog.handle_incoming(1, phone, incoming, "Иван"))
+
+    assert len(sent) == 1
+    assert reply in sent[0]
+    assert _state(lead_id).stage == DIALOG_NEGOTIATING
+    assert handoffs == []
+
+
+def test_explicit_operator_request_overrides_known_published_rate(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    offer = {**_group_offer_context(), "body": "Продам USDT\n0.48 - 1$"}
+    sent = []
+    handoffs = []
+
+    async def find_offer(*_args):
+        return offer
+
+    async def unexpected_model(*_args, **_kwargs):
+        pytest.fail("Явный запрос оператора не требует генерации или ответа о курсе")
+
+    async def send(_account, _phone, text):
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(ai_dialog.manager, "find_group_offer", find_offer)
+    monkeypatch.setattr(ai_dialog.ai, "complete", unexpected_model)
+    monkeypatch.setattr(ai_dialog, "_send", send)
+    monkeypatch.setattr(ai_dialog, "_notify_handoff", lambda _dialog, reason: handoffs.append(reason))
+
+    asyncio.run(ai_dialog.handle_incoming(
+        1, phone, "Курс актуален? Позовите оператора", "Иван",
+    ))
+
     assert _state(lead_id).stage == DIALOG_OPERATOR
+    assert _state(lead_id).skip_reason == "собеседник запросил оператора"
+    assert handoffs == ["собеседник запросил оператора"]
+    assert len(sent) == 1
+    assert "оператор" in sent[0]
+    assert "Какую сумму" not in sent[0]
+
+
+def test_releasing_group_dialog_keeps_group_stage_and_clears_pause_reason():
+    lead_id, phone = _group_inbound_lead()
+    dialog = ai_dialog._load(lead_id, phone, "Иван", 1, _group_offer_context())
+    assert ai_dialog._persist(
+        dialog, stage=DIALOG_OPERATOR, operator_chat_id=123,
+        skip_reason="нужно подтвердить актуальные условия объявления",
+    )
+
+    assert ai_dialog.release_dialog(lead_id)
+
+    state = _state(lead_id)
+    assert state.stage == DIALOG_NEGOTIATING
+    assert state.dialog_mode == "group_seller"
+    assert state.operator_chat_id is None
+    assert not state.skip_reason
+    assert state.template_body == "Продам USDT"
+
+
+def test_released_dialog_answers_latest_pending_message_once(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    dialog = ai_dialog._load(lead_id, phone, "Иван", 1, _group_offer_context())
+    ai_dialog._append(dialog, "lead", "Здравствуйте, курс актуален?")
+    ai_dialog._append(dialog, "lead", "??")
+    assert ai_dialog._persist(dialog, stage=DIALOG_OPERATOR, skip_reason="проверка условий")
+    assert ai_dialog.release_dialog(lead_id)
+    sent = []
+    calls = []
+
+    async def complete(messages, **_kwargs):
+        calls.append(messages)
+        await asyncio.sleep(0)
+        return SimpleNamespace(ok=True, as_json=lambda: {
+            "reply": "Какую сумму рассматриваете?", "handoff": False, "reason": "",
+        })
+
+    async def send(_account, _phone, text):
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(ai_dialog, "_locks", {})
+    monkeypatch.setattr(ai_dialog, "_tasks", set())
+    monkeypatch.setattr(ai_dialog.ai, "complete", complete)
+    monkeypatch.setattr(ai_dialog, "_send", send)
+
+    async def run():
+        assert ai_dialog.resume_dialog(lead_id)
+        assert ai_dialog.resume_dialog(lead_id)
+        await asyncio.gather(*tuple(ai_dialog._tasks))
+        assert not ai_dialog.resume_dialog(lead_id)
+
+    asyncio.run(run())
+
+    assert len(calls) == len(sent) == 1
+    assert "??" in calls[0][-1]["content"]
+    transcript = json.loads(_state(lead_id).transcript_json)
+    assert [item["text"] for item in transcript if item["role"] == "lead"] == [
+        "Здравствуйте, курс актуален?", "??",
+    ]
+    assert transcript[-1]["role"] == "seller"
+    assert _state(lead_id).ai_messages == 1
+
+
+def test_operator_taking_released_dialog_before_queued_resume_prevents_ai_reply(monkeypatch):
+    lead_id, phone = _group_inbound_lead()
+    dialog = ai_dialog._load(lead_id, phone, "Иван", 1, _group_offer_context())
+    ai_dialog._append(dialog, "lead", "Можно уточнить условия?")
+    assert ai_dialog._persist(dialog)
+
+    async def unexpected_ai(*_args, **_kwargs):
+        pytest.fail("Взятый оператором диалог не должен отвечать автоматически")
+
+    forwarded = []
+    monkeypatch.setattr(ai_dialog, "_locks", {})
+    monkeypatch.setattr(ai_dialog, "_tasks", set())
+    monkeypatch.setattr(ai_dialog.ai, "complete", unexpected_ai)
+    monkeypatch.setattr(ai_dialog, "_send", unexpected_ai)
+    monkeypatch.setattr(ai_dialog, "_forward_to_operator", lambda loaded, text: forwarded.append((loaded.operator_chat_id, text)))
+
+    async def run():
+        assert ai_dialog.resume_dialog(lead_id)
+        assert ai_dialog.take_dialog(lead_id, 123)
+        await asyncio.gather(*tuple(ai_dialog._tasks))
+
+    asyncio.run(run())
+
+    assert _state(lead_id).stage == DIALOG_OPERATOR
+    assert _state(lead_id).operator_chat_id == 123
+    assert _state(lead_id).ai_messages == 0
+    assert forwarded == [(123, "Можно уточнить условия?")]
 
 
 @pytest.mark.parametrize(

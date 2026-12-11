@@ -292,27 +292,46 @@ def test_builtin_group_handoff_stops_test_until_reset_without_touching_real_dial
         pytest.fail("Встроенный ответ на вопрос о курсе берётся из объявления")
 
     monkeypatch.setattr(ai, "complete", no_model)
-    initial = _create(client)
+    initial = _create(client, body="Продам USDT", ai_context="Обмен в Москве")
     response = _message(client, initial, "Курс актуален?")
     assert response.status_code == 200, response.text
     handoff = response.json()
     assert handoff["stage"] == "operator"
     assert handoff["handoff_reason"]
-    assert "0.48 за 1$" in handoff["messages"][-1]["text"]
+    assert not any(char.isdigit() for char in handoff["messages"][-1]["text"])
     assert handoff["ai_messages"] == 1
     assert _message(client, handoff, "Продолжим").status_code == 409
 
     reset = client.post(f"/ai/test/chats/{initial['id']}/reset", data={"revision": handoff["revision"]})
     assert reset.status_code == 200
     restarted = reset.json()
-    assert restarted["messages"] == [{"role": "offer", "text": BODY}]
+    assert restarted["messages"] == [{"role": "offer", "text": initial["body"]}]
     assert restarted["stage"] == "negotiating"
     assert not restarted["handoff_reason"]
     assert restarted["ai_messages"] == 0
     assert restarted["revision"] > handoff["revision"]
-    assert restarted["body"] == BODY
-    assert restarted["ai_context"] == CONTEXT
+    assert restarted["body"] == initial["body"]
+    assert restarted["ai_context"] == initial["ai_context"]
     assert _message(client, restarted, "Какой курс?").status_code == 200
+    assert _business_rows() == before
+
+
+def test_builtin_published_rate_question_keeps_test_chat_active(client, monkeypatch):
+    before = _business_rows()
+    set_many({"ai_dialog_mode": "builtin"})
+
+    async def no_model(*_args, **_kwargs):
+        pytest.fail("Известный курс берётся из объявления")
+
+    monkeypatch.setattr(ai, "complete", no_model)
+    initial = _create(client)
+    response = _message(client, initial, "Здравствуйте, курс 0.48 актуальный?")
+    assert response.status_code == 200, response.text
+    chat = response.json()
+    assert chat["stage"] == "negotiating"
+    assert not chat["handoff_reason"]
+    assert "0.48 за 1$" in chat["messages"][-1]["text"]
+    assert "Какую сумму" in chat["messages"][-1]["text"]
     assert _business_rows() == before
 
 

@@ -310,6 +310,7 @@ class Dialog:
     group_title: str = ""
     last_ai_at: datetime | None = None
     skip_reason: str = ""
+    state_updated_at: datetime | None = None
 
     @property
     def card(self) -> lead_card.LeadCard | None:
@@ -490,6 +491,7 @@ def _load(
             group_title=state.group_title or "",
             last_ai_at=state.last_ai_at,
             skip_reason=state.skip_reason or "",
+            state_updated_at=state.updated_at,
         )
 
 
@@ -529,6 +531,8 @@ def _persist(dialog: Dialog, **fields) -> bool:
         state = db.get(DialogState, dialog.state_id)
         if state is None:
             return False
+        if dialog.state_updated_at is not None and state.updated_at != dialog.state_updated_at:
+            return False
         # Оператор мог забрать диалог, пока ИИ ждал сеть или печатал ответ.
         # Устаревшая копия не должна перезаписать его стадию и переписку.
         if state.stage == DIALOG_OPERATOR and (
@@ -536,11 +540,18 @@ def _persist(dialog: Dialog, **fields) -> bool:
             or any(key in fields for key in ("stage", "operator_chat_id", "skip_reason"))
         ):
             return False
-        for key, value in fields.items():
-            setattr(state, key, value)
-        state.transcript_json = json.dumps(dialog.transcript[-MAX_TRANSCRIPT:], ensure_ascii=False)
-        state.updated_at = utcnow()
+        updated_at = utcnow()
+        query = db.query(DialogState).filter(DialogState.id == state.id, DialogState.updated_at == state.updated_at)
+        count = query.update({
+            **fields,
+            "transcript_json": json.dumps(dialog.transcript[-MAX_TRANSCRIPT:], ensure_ascii=False),
+            "updated_at": updated_at,
+        }, synchronize_session=False)
+        if count != 1:
+            db.rollback()
+            return False
         db.commit()
+    dialog.state_updated_at = updated_at
     for key, value in fields.items():
         if hasattr(dialog, key):
             setattr(dialog, key, value)
@@ -558,6 +569,89 @@ class SimulatedTurn:
 
 
 _simulation: ContextVar[SimulatedTurn | None] = ContextVar("ai_simulation", default=None)
+
+
+@dataclass
+class _GeneratedReply:
+    text: str
+    handled: bool = False
+    reason: str = ""
+
+
+_generated_replies: ContextVar[list[_GeneratedReply] | None] = ContextVar("ai_generated_replies", default=None)
+
+
+async def _complete(*args, **kwargs):
+    result = await ai.complete(*args, **kwargs)
+    replies = _generated_replies.get()
+    if replies is not None and result.ok and result.text.strip():
+        data = result.as_json()
+        text = data.get("reply") if isinstance(data, dict) else result.text
+        if not isinstance(text, str) or not text.strip():
+            text = result.text  # некорректная схема тоже нужна для диагностики
+        if isinstance(text, str) and text.strip():
+            replies.append(_GeneratedReply(text.strip()))
+    return result
+
+
+def _reply_candidate(text: str) -> _GeneratedReply | None:
+    normalized = _clean_outgoing(text)
+    for reply in reversed(_generated_replies.get() or []):
+        draft = _clean_outgoing(reply.text[:MAX_REPLY])
+        if not reply.handled and not reply.reason and draft and (draft in normalized or normalized in draft):
+            return reply
+    return None
+
+
+def _reject_generated_reply(text: str, reason: str) -> None:
+    candidate = _reply_candidate(text)
+    if candidate is not None:
+        candidate.reason = reason
+
+
+def _audit_ai_reply(dialog: Dialog, text: str, status: str, reason: str = "") -> None:
+    if _simulation.get() is not None or not get_bool("ai_reply_audit_enabled", False):
+        return
+    header = (
+        f"🤖 <b>Ответ ИИ · {html.escape(status)}</b>\n"
+        f"Лид #{dialog.lead_id} · {html.escape(dialog.name[:80])}\n"
+        f"{html.escape(dialog.phone[:80])} · аккаунт #{dialog.account_id}\n"
+    )
+    if reason:
+        header += f"Причина: {html.escape(reason[:200])}\n"
+    incoming = _last_text(dialog, "lead")
+    if incoming:
+        header += f"\n<b>Клиент:</b> {html.escape(incoming[:150])}\n"
+    # Ограничение Telegram учитывает UTF-16; сущности и эмодзи не разрываем.
+    budget = max(100, 3900 - len(header.encode("utf-16-le")) // 2 - 60)
+    chunks: list[str] = []
+    chunk, size = "", 0
+    for char in text or "[пустой ответ]":
+        escaped = html.escape(char)
+        width = len(escaped.encode("utf-16-le")) // 2
+        if chunk and size + width > budget:
+            chunks.append(chunk)
+            chunk, size = "", 0
+        chunk += escaped
+        size += width
+    if chunk:
+        chunks.append(chunk)
+    try:
+        for index, chunk in enumerate(chunks, 1):
+            part = f" ({index}/{len(chunks)})" if len(chunks) > 1 else ""
+            notifier.send_bg(header + f"\n<b>Ответ{part}:</b>\n" + chunk)
+    except Exception:
+        # Сбой мониторинга не должен менять доставку сообщения клиенту.
+        log.exception("Не удалось запланировать копию ответа ИИ")
+
+
+def _audit_send_result(dialog: Dialog, text: str, status: str, reason: str = "") -> None:
+    candidate = _reply_candidate(text)
+    if candidate is not None:
+        candidate.handled = True
+        if candidate.text != text:
+            text = f"Итоговый ответ:\n{text}\n\nИсходный ответ ИИ:\n{candidate.text}"
+    _audit_ai_reply(dialog, text, status, reason)
 
 
 def log_event(kind: str, message: str) -> None:
@@ -592,6 +686,7 @@ def _can_reply(dialog: Dialog) -> bool:
         lead = db.get(Lead, dialog.lead_id)
         return bool(
             state is not None
+            and (dialog.state_updated_at is None or state.updated_at == dialog.state_updated_at)
             and state.stage not in (DIALOG_OPERATOR, DIALOG_SKIPPED)
             and lead is not None
             and lead.status != LEAD_OPTED_OUT
@@ -618,7 +713,10 @@ def schedule(
     сообщение в Telegram. Если его удалили, она вернёт None, если отредактировали
     — актуальный текст. Так ИИ не отвечает на уже несуществующий текст.
     """
-    if not text.strip() or not ai.configured():
+    if not text.strip():
+        return
+    if not ai.configured():
+        log_event("ai", f"Лид {phone}: ответ не запущен — AI_API_KEY не задан")
         return
     key = (account_id, phone)
     _pending_texts.setdefault(key, []).append((text.strip(), verify))
@@ -754,7 +852,14 @@ async def handle_incoming(
             log_event("ai", f"Лид {phone}: входящее на другом аккаунте, требуется оператор")
             return
         if dialog.stage == DIALOG_SKIPPED:
+            log_event("ai", f"Лид {phone}: ИИ на паузе — {dialog.skip_reason or 'диалог завершён'}")
             return
+
+        if resume:
+            last = dialog.transcript[-1] if dialog.transcript else None
+            if last is None or last.get("role") != "lead":
+                return  # другая задача или оператор уже ответили
+            text = last["text"]
 
         # При автовосстановлении последнее сообщение продавца уже в переписке.
         if not resume:
@@ -780,6 +885,8 @@ async def handle_incoming(
             return
 
         if not ai.configured() or not get_bool("ai_enabled", settings.ai_enabled):
+            reason = "AI_API_KEY не задан" if not ai.configured() else "ИИ выключен в настройках"
+            log_event("ai", f"Лид {phone}: ответ не запущен — {reason}")
             return
 
         # Живой человек не отвечает в ту же секунду: выдерживаем паузу,
@@ -797,6 +904,26 @@ async def handle_incoming(
 
 
 async def _dispatch_turn(dialog: Dialog, text: str) -> None:
+    replies: list[_GeneratedReply] = []
+    enabled = _simulation.get() is None and get_bool("ai_reply_audit_enabled", False)
+    token = _generated_replies.set(replies if enabled else None)
+    failure = ""
+    try:
+        await _dispatch_handler(dialog, text)
+    except Exception:
+        failure = "ошибка обработки ответа"
+        raise
+    finally:
+        try:
+            for reply in replies:
+                if not reply.handled:
+                    reason = reply.reason or failure or dialog.skip_reason or "ответ не прошёл проверку или заменён другим вариантом"
+                    _audit_ai_reply(dialog, reply.text, "Заблокирован · не отправлен", reason)
+        finally:
+            _generated_replies.reset(token)
+
+
+async def _dispatch_handler(dialog: Dialog, text: str) -> None:
     policy = dialog_policy.get_policy()
     if policy.mode == "custom":
         await _handle_custom_dialog(dialog, policy)
@@ -909,10 +1036,36 @@ def release_dialog(lead_id: int) -> bool:
         state = db.query(DialogState).filter(DialogState.lead_id == lead_id).one_or_none()
         if state is None:
             return False
-        state.stage = DIALOG_NEGOTIATING if state.card_json else DIALOG_AWAITING_SITE
+        state.stage = DIALOG_NEGOTIATING if state.card_json or state.dialog_mode == DIALOG_MODE_GROUP_SELLER else DIALOG_AWAITING_SITE
         state.operator_chat_id = None
+        state.skip_reason = None
+        state.updated_at = utcnow()
         db.commit()
+        log_event("ai", f"Лид #{lead_id}: диалог возвращён ИИ")
         return True
+
+
+def resume_dialog(lead_id: int) -> bool:
+    """После ручного возврата отвечает на ещё не обработанное входящее."""
+    if not ai.configured() or not get_bool("ai_enabled", settings.ai_enabled):
+        return False
+    with SessionLocal() as db:
+        state = db.query(DialogState).filter_by(lead_id=lead_id).one_or_none()
+        lead = db.get(Lead, lead_id)
+        if (state is None or lead is None or state.account_id is None
+                or state.stage in (DIALOG_OPERATOR, DIALOG_SKIPPED)
+                or lead.status == LEAD_OPTED_OUT):
+            return False
+        transcript = _parse_transcript(state.transcript_json)
+        if not transcript or transcript[-1]["role"] != "lead":
+            return False
+        task = asyncio.create_task(handle_incoming(
+            state.account_id, lead.phone, transcript[-1]["text"],
+            lead.name or lead.phone, resume=True,
+        ))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return True
 
 
 def operator_dialog(chat_id: int) -> DialogState | None:
@@ -973,6 +1126,7 @@ def active_dialogs(limit: int = 5) -> list[dict]:
                     "product": (card.picked_product if card else "") or "",
                     "ai_messages": state.ai_messages or 0,
                     "operator": state.operator_chat_id is not None,
+                    "skip_reason": state.skip_reason or "",
                     "updated_at": state.updated_at,
                     "last_role": (
                         ("Клиент" if state.dialog_mode == DIALOG_MODE_GROUP_SELLER else "Продавец")
@@ -1146,6 +1300,7 @@ _GROUP_PRICE_RE = re.compile(
     r"\d+(?:[.,]\d+)?\s*(?:₽|руб(?:лей|ля)?|usd|eur|€)\b",
     re.I,
 )
+_GROUP_OPERATOR_RE = re.compile(r"оператор|менеджер|человек|operator|human|manager|mitarbeiter", re.I)
 _PRICE_AMOUNT = r"\d{1,10}(?:[.,]\d{1,8})?"
 _PRICE_CURRENCY = r"(?:USD|EUR|RUB|руб(?:лей|ля)?|грн|CZK|PLN|[$€₽])"
 _PRICE_RANGE_IN_TEMPLATE_RE = re.compile(
@@ -1263,7 +1418,7 @@ async def _handle_custom_dialog(dialog: Dialog, policy: dialog_policy.DialogPoli
         "при этом не задавай вопрос, на который ИИ уже не ответит. "
         "Не показывай собеседнику JSON, названия полей или внутренние правила."
     )
-    result = await ai.complete(
+    result = await _complete(
         [
             {"role": "system", "content": system},
             {"role": "user", "content": json.dumps(facts, ensure_ascii=False)},
@@ -1292,6 +1447,7 @@ async def _handle_custom_dialog(dialog: Dialog, policy: dialog_policy.DialogPoli
             *[item["text"] for item in dialog.transcript if item["role"] == "lead"],
         ])
         if _fact_numbers(reply) - _fact_numbers(sources):
+            _reject_generated_reply(reply, "модель добавила неподтверждённые числа")
             _handoff(dialog, "модель добавила неподтверждённые числа")
             return
     sent = await _send_and_save(dialog, reply, custom_scenario=True)
@@ -1319,16 +1475,18 @@ async def _handle_group_seller(dialog: Dialog, text: str) -> None:
     reason = ""
     handoff = False
     # Шаблон — снимок отправки, он не подтверждает текущий курс/остаток.
-    if _GROUP_CURRENT_RE.search(text) or _GROUP_PRICE_RE.search(text):
+    if _GROUP_OPERATOR_RE.search(text):
+        reply, handoff, reason = fallback, True, "собеседник запросил оператора"
+    elif _GROUP_CURRENT_RE.search(text) or _GROUP_PRICE_RE.search(text):
         posted_price, price_kind = _posted_price(dialog)
         if posted_price:
             replies = _GROUP_RANGE_REPLY if price_kind == "range" else _GROUP_RATE_REPLY
             reply = replies.get(language, replies["en"]).format(rate=posted_price)
         else:
             reply = fallback
-        handoff, reason = True, "нужно подтвердить актуальные условия объявления"
+            handoff, reason = True, "нужно подтвердить актуальные условия объявления"
     else:
-        result = await ai.complete(
+        result = await _complete(
             [
                 {
                     "role": "system",
@@ -1365,8 +1523,12 @@ async def _handle_group_seller(dialog: Dialog, text: str) -> None:
             reason = str(data.get("reason") or "требуется уточнение условий объявления")[:160]
             # Даже если модель проигнорировала промпт, неизвестная числовая
             # цена/курс/реквизиты не уходят клиенту.
-            allowed_numbers = set(re.findall(r"\d+(?:[.,]\d+)?", dialog.opener))
-            if set(re.findall(r"\d+(?:[.,]\d+)?", reply)) - allowed_numbers:
+            sources = "\n".join([
+                dialog.opener, dialog.template_ai_context,
+                *[item["text"] for item in dialog.transcript if item["role"] == "lead"],
+            ])
+            if _fact_numbers(reply) - _fact_numbers(sources):
+                _reject_generated_reply(reply, "модель добавила неподтверждённые числа")
                 reply, handoff, reason = fallback, True, "модель добавила неподтверждённые числа"
         if not reply:
             reply, handoff, reason = fallback, True, "ИИ не собрал ответ по объявлению"
@@ -1812,7 +1974,7 @@ async def _ask_for_site(dialog: Dialog) -> str:
         },
         {"role": "user", "content": _transcript(dialog, 6)},
     ]
-    result = await ai.complete(
+    result = await _complete(
         messages,
         model=settings.ai_model_cheap,
         temperature=0.4,
@@ -1888,13 +2050,13 @@ async def _opening_message(dialog: Dialog, card: lead_card.LeadCard) -> str:
     ]
     result = None
     for temperature in (0.8, 0.4):
-        result = await ai.complete(messages, temperature=temperature, max_tokens=500)
+        result = await _complete(messages, temperature=temperature, max_tokens=500)
         if result.ok and result.text.strip():
             return result.text[:MAX_REPLY].strip()
 
     # Тот же запрос без длинной персоны: некоторые провайдеры фильтруют
     # подобные system-промпты или отвечают на них пустотой.
-    soft = await ai.complete(
+    soft = await _complete(
         [
             {"role": "system", "content": _soft_persona(language) + " " + task},
             {"role": "user", "content": context},
@@ -2005,7 +2167,7 @@ async def _next_turn(dialog: Dialog, card: lead_card.LeadCard) -> tuple[str, boo
     ]
 
     for attempt in range(3):
-        result = await ai.complete(
+        result = await _complete(
             messages,
             temperature=settings.ai_temperature,
             json_mode=True,
@@ -2026,6 +2188,7 @@ async def _next_turn(dialog: Dialog, card: lead_card.LeadCard) -> tuple[str, boo
                 repeated = any(_too_similar(reply, text) for text in own[-2:])
                 if not early and not repeated:
                     return reply, asked
+                _reject_generated_reply(reply, "слишком ранний переход к оплате" if early else "повтор предыдущего вопроса")
                 messages.append(
                     {
                         "role": "assistant",
@@ -2059,7 +2222,7 @@ async def _next_turn(dialog: Dialog, card: lead_card.LeadCard) -> tuple[str, boo
 
     # Последняя попытка без JSON: если провайдер ломается на json_mode,
     # обычный текстовый ответ всё равно спасёт диалог.
-    plain = await ai.complete(
+    plain = await _complete(
         [
             {
                 "role": "system",
@@ -2147,7 +2310,7 @@ async def _payment_turn(dialog: Dialog, card: lead_card.LeadCard) -> tuple[str, 
             "content": f"Карточка:\n{card.prompt_block()}\n\nПереписка:\n{_transcript(dialog)}",
         },
     ]
-    result = await ai.complete(
+    result = await _complete(
         messages,
         temperature=0.3,
         json_mode=True,
@@ -2264,15 +2427,18 @@ async def _send_and_save(dialog: Dialog, text: str, *, custom_scenario: bool = F
     if not text:
         return False
     if _is_duplicate_reply(dialog, text, custom_scenario=custom_scenario):
+        _audit_send_result(dialog, text, "Заблокирован · не отправлен", "повтор предыдущего ответа")
         log_event(
             "ai",
             f"Лид {dialog.phone}: почти повторный ответ не отправлен — {text[:120]}",
         )
         return False
     if dialog.account_id is None:
+        _audit_send_result(dialog, text, "Не отправлен", "нет аккаунта для ответа")
         log.warning("У лида %s нет Telegram-аккаунта для ответа", dialog.phone)
         return False
     if not _can_reply(dialog):
+        _audit_send_result(dialog, text, "Не отправлен", "ИИ выключен, диалог остановлен или взят оператором")
         return False
     token = _reply_context.set(dialog)
     format_token = _preserve_reply_format.set(custom_scenario)
@@ -2282,7 +2448,9 @@ async def _send_and_save(dialog: Dialog, text: str, *, custom_scenario: bool = F
         _preserve_reply_format.reset(format_token)
         _reply_context.reset(token)
     if not sent:
+        _audit_send_result(dialog, text, "Не отправлен", "ошибка доставки или диалог остановлен во время отправки")
         return False
+    _audit_send_result(dialog, text, "Отправлен клиенту")
     _append(dialog, "seller" if dialog.dialog_mode == DIALOG_MODE_GROUP_SELLER else "buyer", text)
     dialog.ai_messages += 1
     _persist(dialog, last_ai_at=utcnow(), ai_messages=dialog.ai_messages)
@@ -2352,6 +2520,7 @@ def _take_markup(lead_id: int):
 def _forward_to_operator(dialog: Dialog, text: str) -> None:
     if _simulation.get() is not None:
         return
+    log_event("ai", f"Лид {dialog.phone}: ИИ на паузе — диалог у оператора ({dialog.skip_reason or 'ручная передача'})")
     body = (
         f"💬 <b>{html.escape(dialog.name)}</b> · {html.escape(dialog.phone)}\n\n"
         f"{html.escape(text[:1500])}"
