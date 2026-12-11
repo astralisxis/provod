@@ -412,6 +412,29 @@ class EventLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
+class AiTestChat(Base):
+    """Изолированная переписка симулятора, без реального лида или аккаунта."""
+
+    __tablename__ = "ai_test_chats"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    title: Mapped[str] = mapped_column(String(160))
+    template_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    ai_context: Mapped[str] = mapped_column(Text, default="")
+    lang: Mapped[str] = mapped_column(String(16), default="")
+    dialog_mode: Mapped[str] = mapped_column(String(20), default=DIALOG_MODE_GROUP_SELLER)
+    state_json: Mapped[str] = mapped_column(Text)
+    history_json: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    last_request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_request_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    busy_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    busy_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Setting(Base):
     __tablename__ = "settings"
 

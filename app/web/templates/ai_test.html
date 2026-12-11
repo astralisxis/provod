@@ -1,112 +1,98 @@
 {% extends "base.html" %}
 {% block title %}Тест ИИ · Провод{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="/static/ai_test.css">
 <div class="page-head">
   <div>
-    <span class="section-kicker">Диагностика</span>
+    <span class="section-kicker">Проверка сценария</span>
     <h1>Тестовый режим ИИ</h1>
-    <p class="muted">Один тестовый лид для проверки полного цикла.</p>
+    <p class="muted">Пишите от лица клиента и проверяйте ответы в чате прямо здесь.</p>
   </div>
   <div class="actions">
-    <a class="btn ghost sm" href="/ai">← К ИИ-диалогам</a><a class="btn primary sm" href="#new-test">+ Тестовый лид</a>
+    <a class="btn ghost sm" href="/ai">← ИИ-диалоги</a>
+    <a class="btn ghost sm" href="/settings#ai-dialog-settings">Промпт и сценарий</a>
+    <button class="btn primary sm" type="button" id="ai-test-new">+ Новый тест</button>
   </div>
 </div>
 
-<div class="flash err">Тест отправляет настоящее сообщение в Telegram.</div>
-
+<div class="ai-test-meta">
+  <span><span class="ai-test-status-dot" aria-hidden="true"></span>Общение только в панели</span>
+  <span>Сценарий: <a href="/settings#ai-dialog-settings">{{ 'свой' if policy_mode == 'custom' else 'встроенный' }}</a></span>
+  <span class="ai-test-model">{{ model }}</span>
+</div>
 {% if not ai_key_ok %}
-<div class="flash err">AI_API_KEY не задан — ИИ не сможет ответить.</div>
+<div class="flash err">AI_API_KEY не задан — добавьте ключ в настройках приложения, чтобы получать ответы ИИ.</div>
 {% endif %}
-{% if not ai_enabled %}
-<div class="flash err">ИИ выключен — включите его на странице «ИИ-диалоги».</div>
-{% endif %}
+<div id="ai-test-error" class="flash err" role="alert" hidden></div>
+<noscript><div class="flash err">Для общения в тестовом чате включите JavaScript в браузере.</div></noscript>
 
-<div class="workspace-grid">
-  <div class="workspace-main">
-<section class="card">
-  <div class="card-head"><h2>Тестовые лиды</h2><span class="muted">{{ test_leads|length }}</span></div>
-  {% if test_leads %}
-  <div class="table-wrap">
-  <table class="table">
-    <thead><tr><th>Лид</th><th>Стадия</th><th>ИИ</th><th>Ответ лида</th><th></th></tr></thead>
-    <tbody>
-    {% for lead in test_leads %}
-      <tr>
-        <td>
-          <strong>{{ lead.name }}</strong>
-          <div class="mono faint">{{ lead.phone }}</div>
-        </td>
-        <td>{{ stages.get(lead.stage, lead.stage or '—') }}</td>
-        <td>{{ lead.ai_messages }}</td>
-        <td>
-          <form method="post" action="/ai/test/{{ lead.id }}/reply" class="actions">
-            <input name="text" placeholder="например: вот сайт example.com" style="min-width: 220px">
-            <button class="btn ghost sm" type="submit">Отправить как лид</button>
-          </form>
-        </td>
-        <td>
-          <form method="post" action="/ai/test/{{ lead.id }}/reset">
-            <button class="btn ghost sm" type="submit">↺ Сбросить</button>
-          </form>
-        </td>
-      </tr>
-      <tr>
-        <td colspan="5">
-          {% if lead.transcript %}
-            {% for message in lead.transcript %}
-            <div>
-              <span class="faint">{{ 'Продавец' if message.role == 'lead' else 'ИИ' }}:</span>
-              {{ message.text }}
-            </div>
-            {% endfor %}
-          {% else %}
-          <span class="faint">Сообщений пока нет.</span>
-          {% endif %}
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% else %}
-  <div class="empty-state"><strong>Тестовых лидов пока нет</strong><p class="muted">Создайте тестовый контакт и проверьте ответы.</p><a class="btn primary sm" href="#new-test">Создать тестового лида</a></div>
-  {% endif %}
-  <details class="form-section"><summary>Что проверяет режим</summary><p class="muted small">«Отправить как лид» передаёт текст в тот же обработчик, что и настоящее входящее сообщение. Под лидом сохраняется полная переписка.</p></details>
-</section>
-  </div>
-  <aside class="workspace-side">
-<section class="card" id="new-test">
-  <div class="card-head"><h2>Новый тестовый лид</h2><span class="muted">1 номер</span></div>
-  <form method="post" action="/ai/test/send" class="stack">
-    <div class="grid-2">
-      <label>Телефон
-        <input name="phone" placeholder="+7 999 123-45-67" required>
-      </label>
-      <label>Имя
-        <input name="name" value="Тест ИИ">
-      </label>
-    </div>
-    <div class="grid-2">
-      <label>Аккаунт Telegram
-        <select name="account_id">
-          {% for account in accounts %}
-          <option value="{{ account.id }}">#{{ account.id }} {{ account.label }} · {{ account.phone or '—' }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <p class="section-note" style="align-self:end;margin:0">
-        {% if accounts %}Сообщение уйдёт с выбранного аккаунта.{% else %}Нет подключённых аккаунтов — <a href="/accounts">подключите Telegram</a>.{% endif %}
-      </p>
-    </div>
-    <label>Первое сообщение
-      <textarea name="message" rows="3">{{ default_message }}</textarea>
-    </label>
-    <div class="actions">
-      <button class="btn primary" type="submit" {% if not accounts %}disabled{% endif %}>Создать лида и отправить</button>
-    </div>
-  </form>
-</section>
-
+<div class="ai-test-layout" id="ai-test-workspace">
+  <aside class="ai-test-sidebar">
+    <section class="card ai-test-setup" id="new-test">
+      <details id="ai-test-setup" {% if not selected_chat %}open{% endif %}>
+        <summary><strong>Объявление для теста</strong><span class="muted small">текст и контекст</span></summary>
+        <form method="post" action="/ai/test/chats" class="stack" id="ai-test-create-form">
+          <label for="ai-test-template">Шаблон
+            <select name="template_id" id="ai-test-template">
+              <option value="">Свой текст объявления</option>
+              {% for item in test_templates %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
+            </select>
+          </label>
+          <label for="ai-test-mode">Как пришёл собеседник
+            <select name="dialog_mode" id="ai-test-mode"><option value="group_seller">Ответ на объявление в группе</option><option value="buyer">Ответ на личное сообщение</option></select>
+          </label>
+          <label for="ai-test-body">Текст объявления
+            <textarea name="body" id="ai-test-body" rows="5" maxlength="4000" placeholder="Продам USDT&#10;0.48 — 1$" required></textarea>
+          </label>
+          <label for="ai-test-context">Контекст для ИИ
+            <textarea name="ai_context" id="ai-test-context" rows="4" maxlength="4000" placeholder="Поясните смысл объявления, единицы и условия."></textarea>
+          </label>
+          <label for="ai-test-lang">Язык объявления
+            <select name="lang" id="ai-test-lang">
+              <option value="">Определить по тексту</option>
+              <option value="ru">Русский</option><option value="uk">Українська</option>
+              <option value="en">English</option><option value="cs">Čeština</option>
+              <option value="sk">Slovenčina</option><option value="pl">Polski</option>
+              <option value="de">Deutsch</option>
+            </select>
+          </label>
+          <p class="muted small">Изменения используются только в новом тесте. Сохранённый шаблон остаётся прежним.</p>
+          <button class="btn primary full" type="submit" id="ai-test-start">Начать диалог</button>
+        </form>
+      </details>
+    </section>
+    <section class="card ai-test-history">
+      <div class="card-head"><h2>Ваши тесты</h2><span class="muted small" id="ai-test-history-count">{{ test_chats|length }}</span></div>
+      <nav id="ai-test-history" class="ai-test-sessions" aria-label="Сохранённые тестовые чаты">
+        {% for item in test_chats %}
+        <a href="/ai/test?chat_id={{ item.id }}" data-test-chat="{{ item.id }}" class="ai-test-session{% if selected_chat and selected_chat.id == item.id %} selected{% endif %}">
+          <span>{{ item.title }}</span><small>{{ 'У оператора' if item.stage == 'operator' else 'Тестовый диалог' }}</small>
+        </a>
+        {% else %}<p class="muted small" id="ai-test-no-history">Здесь появятся ваши тестовые диалоги.</p>{% endfor %}
+      </nav>
+    </section>
   </aside>
+
+  <section class="card ai-test-chat" aria-label="Тестовый чат">
+    <header class="ai-test-chat-head">
+      <span class="ai-test-avatar" aria-hidden="true">ИИ</span>
+      <div class="ai-test-chat-heading"><h2 id="ai-test-chat-title">{{ selected_chat.title if selected_chat else 'Помощник по объявлению' }}</h2><p class="muted small" id="ai-test-chat-status">{{ selected_chat.stage_label if selected_chat else 'Выберите объявление и начните новый тест' }}</p></div>
+      <button class="btn ghost sm" type="button" id="ai-test-reset" {% if not selected_chat %}hidden{% endif %}>Начать заново</button>
+    </header>
+    <div id="ai-test-log" class="ai-test-messages" role="log" aria-label="История тестового диалога" aria-live="polite" aria-relevant="additions" tabindex="0">
+      <div class="ai-test-empty"><span class="ai-test-empty-icon" aria-hidden="true">↗</span><h3>Проверьте диалог до рассылки</h3><p>Добавьте объявление слева, а затем напишите так, как написал бы клиент.</p><p class="small muted">Ответы используют текущие инструкции ИИ и контекст выбранного объявления.</p></div>
+    </div>
+    <div class="ai-test-handoff" id="ai-test-handoff" role="status" hidden><strong>Диалог передан оператору</strong><p id="ai-test-handoff-reason"></p><span class="small muted">Для новой проверки нажмите «Начать заново».</span></div>
+    <form method="post" action="/ai/test/chats" id="ai-test-message-form" class="ai-test-composer">
+      <label class="ai-test-compose-label" for="ai-test-message">Вы — клиент</label>
+      <div class="ai-test-compose-row">
+        <textarea name="text" id="ai-test-message" rows="2" maxlength="2000" placeholder="Например: Здравствуйте, курс актуален?" required disabled aria-describedby="ai-test-keyboard-hint"></textarea>
+        <button class="btn primary" type="submit" id="ai-test-send" disabled aria-label="Отправить сообщение от лица клиента"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 18-7-7 18-3-8-8-3Zm8 3L21 3"/></svg><span>Отправить</span></button>
+      </div>
+      <div class="ai-test-composer-foot"><span id="ai-test-keyboard-hint">Enter — отправить · Shift + Enter — новая строка</span><span id="ai-test-reply-status" role="status"></span></div>
+    </form>
+  </section>
 </div>
+<script type="application/json" id="ai-test-data">{{ {'templates': test_templates, 'chats': test_chats, 'selected': selected_chat, 'keyOk': ai_key_ok}|tojson }}</script>
+<script src="/static/ai_test.js" defer></script>
 {% endblock %}

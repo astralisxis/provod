@@ -44,7 +44,7 @@ from ..models import (
 )
 from ..utils import utcnow
 from . import ai, dialog_policy, lead_card, site_reader, wallet_check
-from .events import log_event
+from .events import log_event as _log_event
 from .notifier import log_notifier, notifier
 from .store import get_bool
 from .telegram import manager
@@ -309,6 +309,7 @@ class Dialog:
     group_chat_id: int | None = None
     group_title: str = ""
     last_ai_at: datetime | None = None
+    skip_reason: str = ""
 
     @property
     def card(self) -> lead_card.LeadCard | None:
@@ -488,6 +489,7 @@ def _load(
             group_chat_id=state.group_chat_id,
             group_title=state.group_title or "",
             last_ai_at=state.last_ai_at,
+            skip_reason=state.skip_reason or "",
         )
 
 
@@ -515,6 +517,14 @@ def _parse_transcript(raw: str | None) -> list[dict]:
 
 
 def _persist(dialog: Dialog, **fields) -> bool:
+    simulation = _simulation.get()
+    if simulation is not None:
+        if dialog is not simulation.dialog or dialog.stage in (DIALOG_OPERATOR, DIALOG_SKIPPED):
+            return False
+        for key, value in fields.items():
+            if hasattr(dialog, key):
+                setattr(dialog, key, value)
+        return True
     with SessionLocal() as db:
         state = db.get(DialogState, dialog.state_id)
         if state is None:
@@ -541,7 +551,40 @@ _reply_context: ContextVar[Dialog | None] = ContextVar("ai_reply_dialog", defaul
 _preserve_reply_format: ContextVar[bool] = ContextVar("ai_reply_format", default=False)
 
 
+@dataclass
+class SimulatedTurn:
+    dialog: Dialog
+    replies: list[str] = field(default_factory=list)
+
+
+_simulation: ContextVar[SimulatedTurn | None] = ContextVar("ai_simulation", default=None)
+
+
+def log_event(kind: str, message: str) -> None:
+    if _simulation.get() is None:
+        _log_event(kind, message)
+
+
+async def simulate_turn(dialog: Dialog, text: str) -> SimulatedTurn:
+    """Тот же сценарий, но сохранение и доставка ограничены этим вызовом."""
+    result = SimulatedTurn(dialog)
+    token = _simulation.set(result)
+    try:
+        _append(dialog, "lead", text)
+        try:
+            await _dispatch_turn(dialog, text)
+        except Exception as exc:  # сбой виден в статусе теста
+            log.exception("Ошибка симулятора ИИ")
+            _handoff(dialog, f"ошибка ИИ: {type(exc).__name__}")
+        return result
+    finally:
+        _simulation.reset(token)
+
+
 def _can_reply(dialog: Dialog) -> bool:
+    simulation = _simulation.get()
+    if simulation is not None:
+        return dialog is simulation.dialog and dialog.stage not in (DIALOG_OPERATOR, DIALOG_SKIPPED)
     if not get_bool("ai_enabled", settings.ai_enabled):
         return False
     with SessionLocal() as db:
@@ -747,24 +790,28 @@ async def handle_incoming(
             return
 
         try:
-            policy = dialog_policy.get_policy()
-            if policy.mode == "custom":
-                await _handle_custom_dialog(dialog, policy)
-            elif dialog.dialog_mode == DIALOG_MODE_GROUP_SELLER:
-                await _handle_group_seller(dialog, text)
-            elif dialog.stage == DIALOG_AWAITING_SITE:
-                await _handle_site_stage(dialog, text)
-            elif dialog.stage == DIALOG_PAYMENT:
-                await _handle_payment_stage(dialog)
-            elif dialog.stage == DIALOG_AWAITING_AMOUNT:
-                await _handle_amount_stage(dialog, text)
-            elif dialog.stage == DIALOG_AWAITING_WALLET:
-                await _handle_wallet_stage(dialog, text)
-            else:
-                await _handle_negotiation(dialog)
+            await _dispatch_turn(dialog, text)
         except Exception as exc:  # noqa: BLE001 - диалог не должен замирать молча
             log.exception("ИИ-диалог упал на лиде #%s", dialog.lead_id)
             _handoff(dialog, f"ошибка ИИ: {type(exc).__name__}")
+
+
+async def _dispatch_turn(dialog: Dialog, text: str) -> None:
+    policy = dialog_policy.get_policy()
+    if policy.mode == "custom":
+        await _handle_custom_dialog(dialog, policy)
+    elif dialog.dialog_mode == DIALOG_MODE_GROUP_SELLER:
+        await _handle_group_seller(dialog, text)
+    elif dialog.stage == DIALOG_AWAITING_SITE:
+        await _handle_site_stage(dialog, text)
+    elif dialog.stage == DIALOG_PAYMENT:
+        await _handle_payment_stage(dialog)
+    elif dialog.stage == DIALOG_AWAITING_AMOUNT:
+        await _handle_amount_stage(dialog, text)
+    elif dialog.stage == DIALOG_AWAITING_WALLET:
+        await _handle_wallet_stage(dialog, text)
+    else:
+        await _handle_negotiation(dialog)
 
 
 async def _incoming_group_context(lead_id: int, account_id: int) -> dict | None:
@@ -1333,7 +1380,7 @@ async def _handle_group_seller(dialog: Dialog, text: str) -> None:
 
 
 async def _handle_site_stage(dialog: Dialog, text: str) -> None:
-    if not (dialog.opener or "").strip():
+    if not (dialog.opener or "").strip() and _simulation.get() is None:
         with SessionLocal() as db:
             lead = db.get(Lead, dialog.lead_id)
             incoming_only = lead is not None and lead.source == "telegram_in"
@@ -2178,6 +2225,12 @@ async def _send(account_id: int, phone: str, text: str) -> bool:
     text = (text or "").strip()
     if not text:
         return False
+    simulation = _simulation.get()
+    if simulation is not None:
+        if not _can_reply(simulation.dialog):
+            return False
+        simulation.replies.append(text)
+        return True
     dialog = _reply_context.get()
     if dialog is not None and not _can_reply(dialog):
         return False
@@ -2249,6 +2302,8 @@ def _handoff(dialog: Dialog, reason: str) -> None:
 
 
 def _notify_handoff(dialog: Dialog, reason: str) -> None:
+    if _simulation.get() is not None:
+        return
     # Компактный лог уходит в отдельный бот (если он настроен).
     log_text = compact_log(dialog.lead_id)
     last_customer_text = _last_text(dialog, "lead")
@@ -2295,6 +2350,8 @@ def _take_markup(lead_id: int):
 
 
 def _forward_to_operator(dialog: Dialog, text: str) -> None:
+    if _simulation.get() is not None:
+        return
     body = (
         f"💬 <b>{html.escape(dialog.name)}</b> · {html.escape(dialog.phone)}\n\n"
         f"{html.escape(text[:1500])}"

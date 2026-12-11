@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_, select
 
@@ -92,7 +92,7 @@ from ..services.store import (
     set_many,
 )
 from ..services.telegram import check_proxy_url, manager
-from ..services import ai, ai_dialog, dialog_policy
+from ..services import ai, ai_dialog, ai_test_chat, dialog_policy
 from ..services.phone import normalize_phone
 from ..utils import from_local, fmt_dt, now_local, render_template as render_body, utcnow
 
@@ -245,7 +245,6 @@ DIALOG_STAGE_LABELS = {
     "skipped": "Пропущен",
 }
 
-DEFAULT_TEST_MESSAGE = "Здравствуйте! Подскажите, что из вашего каталога есть в наличии?"
 
 # Последняя проверка модели — для отображения на странице /ai.
 _ai_check_state: dict | None = None
@@ -301,195 +300,96 @@ def ai_release(lead_id: int):
 # --------------------------------------------------------------------------- #
 # Тестовый режим ИИ
 # --------------------------------------------------------------------------- #
-def _test_leads(limit: int = 10) -> list[dict]:
-    with SessionLocal() as db:
-        rows = (
-            db.query(Lead, DialogState)
-            .outerjoin(DialogState, DialogState.lead_id == Lead.id)
-            .filter(Lead.source == "ai_test")
-            .order_by(Lead.id.desc())
-            .limit(limit)
-            .all()
-        )
-        return [
-            {
-                "id": lead.id,
-                "name": lead.name or "Тест ИИ",
-                "phone": lead.phone,
-                "stage": state.stage if state else None,
-                "ai_messages": state.ai_messages if state else 0,
-                "updated_at": state.updated_at if state else lead.created_at,
-                "transcript": ai_dialog.transcript_for_lead(lead.id),
-            }
-            for lead, state in rows
-        ]
-
-
 @protected.get("/ai/test")
-async def ai_test_page(request: Request):
+def ai_test_page(request: Request, chat_id: str = ""):
     with SessionLocal() as db:
-        accounts = db.scalars(
-            select(Account)
-            .where(
-                Account.status == ACCOUNT_CONNECTED,
-            )
-            .order_by(Account.id)
-        ).all()
-        # Показываем только реально живые подключения: статус в БД может
-        # остаться «подключён», когда websocket уже умер.
-        accounts = [
-            account
-            for account in accounts
-            if not manager.has_runtime(account.id) or await manager.is_live(account.id)
+        rows = db.scalars(select(Template).order_by(Template.id.desc())).all()
+        test_templates = [
+            {"id": item.id, "name": item.name, "body": item.body,
+             "ai_context": item.ai_context or "", "lang": ""}
+            for item in rows
         ]
+    selected = None
+    if chat_id:
+        try:
+            selected = ai_test_chat.get_chat(chat_id)
+        except ai_test_chat.ChatError as exc:
+            return go("/ai/test?err=" + quote(str(exc)))
     return page(
-        request,
-        "ai_test.html",
-        accounts=accounts,
-        test_leads=_test_leads(),
-        default_message=DEFAULT_TEST_MESSAGE,
-        stages=DIALOG_STAGE_LABELS,
-        ai_enabled=get_bool("ai_enabled", settings.ai_enabled),
-        ai_key_ok=bool(settings.ai_api_key.strip()),
+        request, "ai_test.html", test_templates=test_templates,
+        test_chats=ai_test_chat.list_chats(), selected_chat=selected,
+        policy_mode=dialog_policy.get_policy().mode,
+        ai_key_ok=ai.configured(), model=settings.ai_model,
     )
+
+
+def _test_chat_error(exc: ai_test_chat.ChatError):
+    payload = {"error": str(exc)}
+    if exc.chat is not None:
+        payload["chat"] = exc.chat
+    return JSONResponse(payload, status_code=exc.status)
+
+
+@protected.post("/ai/test/chats")
+async def ai_test_chat_create(
+    request: Request, template_id: str = Form(""), body: str | None = Form(None),
+    ai_context: str | None = Form(None), lang: str = Form(""),
+    dialog_mode: str = Form("group_seller"),
+):
+    try:
+        if template_id and (not template_id.isdigit() or int(template_id) < 1):
+            raise ai_test_chat.ChatError("Некорректный шаблон", 422)
+        submitted = await request.form()
+        # Пустое поле — явное очищение, отсутствие поля — значение шаблона.
+        # FastAPI иначе приводит оба случая к None для необязательного Form.
+        body = str(submitted["body"]) if "body" in submitted else body
+        ai_context = str(submitted["ai_context"]) if "ai_context" in submitted else ai_context
+        return JSONResponse(ai_test_chat.create_chat(
+            template_id=int(template_id) if template_id else None,
+            body=body, ai_context=ai_context, lang=lang, dialog_mode=dialog_mode,
+        ), status_code=201)
+    except ai_test_chat.ChatError as exc:
+        return _test_chat_error(exc)
+
+
+@protected.get("/ai/test/chats/{chat_id}")
+def ai_test_chat_get(chat_id: str):
+    try:
+        return ai_test_chat.get_chat(chat_id)
+    except ai_test_chat.ChatError as exc:
+        return _test_chat_error(exc)
+
+
+@protected.post("/ai/test/chats/{chat_id}/messages")
+async def ai_test_chat_message(
+    chat_id: str, text: str = Form(""), request_id: str = Form(""),
+    revision: int = Form(..., ge=0),
+):
+    try:
+        return await ai_test_chat.send_message(
+            chat_id, text=text, request_id=request_id, revision=revision,
+        )
+    except ai_test_chat.ChatError as exc:
+        return _test_chat_error(exc)
+
+
+@protected.post("/ai/test/chats/{chat_id}/reset")
+def ai_test_chat_reset(chat_id: str, revision: int = Form(..., ge=0)):
+    try:
+        return ai_test_chat.reset_chat(chat_id, revision)
+    except ai_test_chat.ChatError as exc:
+        return _test_chat_error(exc)
 
 
 @protected.post("/ai/test/send")
-async def ai_test_send(
-    phone: str = Form(...),
-    name: str = Form(""),
-    account_id: str = Form(""),
-    message: str = Form(""),
-):
-    normalized = normalize_phone(phone)
-    if not normalized:
-        return go("/ai/test?err=" + quote("Неверный номер телефона"))
-
-    body = (message or "").strip() or DEFAULT_TEST_MESSAGE
-    with SessionLocal() as db:
-        requested = None
-        if account_id.strip().isdigit():
-            requested = db.get(Account, int(account_id.strip()))
-        connected_accounts = db.scalars(
-            select(Account)
-            .where(
-                Account.status == ACCOUNT_CONNECTED,
-            )
-            .order_by(Account.id)
-        ).all()
-        live_accounts = [
-            account
-            for account in connected_accounts
-            if not manager.has_runtime(account.id) or await manager.is_live(account.id)
-        ]
-        if requested is not None and requested in live_accounts:
-            account = requested
-        else:
-            account = live_accounts[0] if live_accounts else None
-        if account is None:
-            return go(
-                "/ai/test?err="
-                + quote(
-                    "Аккаунт Telegram сейчас не подключён или переподключается — "
-                    "подождите несколько секунд и попробуйте снова"
-                )
-            )
-
-        lead = db.query(Lead).filter(Lead.phone == normalized).one_or_none()
-        if lead is None:
-            lead = Lead(
-                phone=normalized,
-                name=(name or "").strip() or "Тест ИИ",
-                source="ai_test",
-            )
-            db.add(lead)
-            db.flush()
-        else:
-            lead.source = "ai_test"
-            if (name or "").strip():
-                lead.name = name.strip()
-
-        state = db.query(DialogState).filter(DialogState.lead_id == lead.id).one_or_none()
-        if state is None:
-            state = DialogState(
-                lead_id=lead.id,
-                account_id=account.id,
-                stage=DIALOG_AWAITING_SITE,
-            )
-            db.add(state)
-        else:
-            state.account_id = account.id
-            state.stage = DIALOG_AWAITING_SITE
-            state.operator_chat_id = None
-            state.skip_reason = None
-        db.commit()
-        account_pk = account.id
-        state_pk = state.id
-
-    try:
-        await manager.send_text(account_pk, normalized, body)
-    except Exception as exc:  # noqa: BLE001
-        return go("/ai/test?err=" + quote(f"Не отправлено: {exc}"))
-
-    ai_dialog.append_buyer_message(state_pk, body)
-    log_event("ai_test", f"Тестовое сообщение на {normalized}")
-    return go(
-        "/ai/test?ok="
-        + quote("Сообщение отправлено. Ответьте с этого номера в Telegram.")
-    )
-
-
 @protected.post("/ai/test/{lead_id}/reply")
-async def ai_test_reply(lead_id: int, text: str = Form("")):
-    body = (text or "").strip()
-    if not body:
-        return go("/ai/test?err=" + quote("Введите ответ лида"))
-
-    with SessionLocal() as db:
-        lead = db.get(Lead, lead_id)
-        if lead is None or lead.source != "ai_test":
-            return go("/ai/test?err=" + quote("Тестовый лид не найден"))
-        phone = lead.phone
-        name = lead.name or "Тест ИИ"
-        state = db.query(DialogState).filter(DialogState.lead_id == lead_id).one_or_none()
-        account_id = state.account_id if state else None
-        if account_id is None:
-            account = db.scalar(
-                select(Account)
-                .where(
-                    Account.status == ACCOUNT_CONNECTED,
-                )
-                .order_by(Account.id)
-            )
-            account_id = account.id if account else None
-
-    if account_id is None:
-        return go("/ai/test?err=" + quote("Нет подключённого Telegram-аккаунта"))
-
-    if not ai.configured():
-        return go("/ai/test?err=" + quote("AI_API_KEY не задан — ИИ не ответит"))
-    if not get_bool("ai_enabled", settings.ai_enabled):
-        return go(
-            "/ai/test?err="
-            + quote("ИИ выключен — включите его на странице «ИИ-диалоги»")
-        )
-
-    await ai_dialog.handle_incoming(account_id, phone, body, name)
-    return go(
-        "/ai/test?ok="
-        + quote("Ответ лида обработан. Ответ ИИ отправлен в Telegram.")
-    )
-
-
 @protected.post("/ai/test/{lead_id}/reset")
-def ai_test_reset(lead_id: int):
-    with SessionLocal() as db:
-        lead = db.get(Lead, lead_id)
-        if lead is None or lead.source != "ai_test":
-            return go("/ai/test?err=" + quote("Тестовый лид не найден"))
-        db.query(DialogState).filter(DialogState.lead_id == lead_id).delete()
-        db.commit()
-    return go("/ai/test?ok=" + quote("Диалог сброшен — ИИ начнёт заново"))
+def ai_test_legacy_disabled(lead_id: int | None = None):
+    # Старые открытые вкладки больше не должны отправлять сообщения людям.
+    return JSONResponse(
+        {"error": "Тест перенесён в чат внутри панели. Обновите страницу /ai/test."},
+        status_code=410,
+    )
 
 
 # --------------------------------------------------------------------------- #
